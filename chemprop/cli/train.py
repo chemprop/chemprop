@@ -324,8 +324,8 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
     extra_mpnn_args.add_argument(
         "--spectral-activation",
         default="exp",
-        choices=["softplus", "exp", "softmax"],
-        help="Spectral output activation: exp or softplus (normalized), or softmax (numerically stable).",
+        choices=["softplus", "exp"],
+        help="Output activation for spectral predictions, which are normalized to sum to one",
     )
 
     atom_ffn_args = parser.add_argument_group("Atom FFN args")
@@ -479,14 +479,6 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
     train_args.add_argument(
         "--alpha", type=float, help="Target error bounds for quantile interval loss (default 0.1)"
     )
-    # train_args.add_argument(  # TODO: Is threshold the same thing as the spectra target floor? I'm not sure but combined them.
-    #     "-T",
-    #     "--threshold",
-    #     "--spectra-target-floor",
-    #     type=float,
-    #     default=1e-8,
-    #     help="spectral threshold limit. v1 help string: Values in targets for dataset type spectra are replaced with this value, intended to be a small positive number used to enforce positive values.",
-    # )
     train_args.add_argument(
         "--metrics",
         "--metric",
@@ -1480,7 +1472,6 @@ def build_criterion(args, predictor_cls, task_weights: torch.Tensor) -> Chemprop
     else:
         return None
 
-    # threshold=args.threshold, TODO: Add in v2.1
     return Factory.build(loss_cls, task_weights=task_weights, **loss_kwargs)
 
 

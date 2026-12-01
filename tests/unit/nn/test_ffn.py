@@ -149,12 +149,23 @@ class TestPredictorPerLayer:
         out = pred(z)
         assert out.shape == (2, 5)
         assert torch.allclose(out.sum(-1), torch.ones(2), atol=1e-5)
+        assert pred.n_tasks == 5
 
-        # with a constant final layer, a single exp + normalization is exactly softmax(bias)
+    @pytest.mark.parametrize("spectral_activation", ["exp", "softplus"])
+    def test_spectral_ffn_activations(self, spectral_activation):
+        from chemprop.nn.predictors import SpectralFFN
+
+        pred = SpectralFFN(n_tasks=4, input_dim=10, spectral_activation=spectral_activation)
         last = [m for m in pred.ffn.modules() if isinstance(m, torch.nn.Linear)][-1]
-        b = torch.arange(5.0)
+        b = torch.tensor([1000.0, 999.0, 0.0, -1000.0])  # exp(b) overflows in float32
         with torch.no_grad():
             last.weight.zero_()
             last.bias.copy_(b)
-        assert torch.allclose(pred(z), b.softmax(0).expand(2, 5))
-        assert pred.n_tasks == 5
+
+        if spectral_activation == "exp":
+            expected = b.softmax(0)
+        else:
+            expected = torch.nn.functional.softplus(b)
+            expected = expected / expected.sum()
+
+        torch.testing.assert_close(pred(torch.randn(2, 10)), expected.expand(2, 4))

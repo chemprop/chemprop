@@ -336,11 +336,6 @@ class MulticlassDirichletFFN(MulticlassClassificationFFN):
         return F.softplus(Y) + 1
 
 
-class _Exp(nn.Module):
-    def forward(self, X: Tensor):
-        return X.exp()
-
-
 @PredictorRegistry.register("spectral")
 class SpectralFFN(_FFNPredictorBase):
     n_targets = 1
@@ -358,7 +353,7 @@ class SpectralFFN(_FFNPredictorBase):
         activation: str | nn.Module = "relu",
         criterion: ChempropMetric | None = None,
         task_weights: Tensor | None = None,
-        threshold: float | None = 1e-8,
+        threshold: float | None = None,
         output_transform: UnscaleTransform | None = None,
     ):
         task_weights = torch.ones(n_tasks) if task_weights is None else task_weights
@@ -377,15 +372,14 @@ class SpectralFFN(_FFNPredictorBase):
 
         match spectral_activation:
             case "exp":
-                spectral_activation = _Exp()
+                # exp followed by normalization, computed stably
+                spectral_activation = nn.Softmax(dim=1)
             case "softplus" | None:
                 spectral_activation = nn.Softplus()
-            case "softmax":
-                spectral_activation = nn.Softmax(dim=1)
             case _:
                 raise ValueError(
                     f"Unknown spectral activation: {spectral_activation}. "
-                    "Expected one of 'exp', 'softplus', 'softmax' or None."
+                    "Expected one of 'exp', 'softplus' or None."
                 )
         self.spectral_activation = spectral_activation
 
