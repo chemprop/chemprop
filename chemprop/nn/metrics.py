@@ -43,6 +43,7 @@ __all__ = [
     "MulticlassMCCLoss",
     "MulticlassMCCMetric",
     "ClassificationMixin",
+    "TaskAveragedMetric",
     "BinaryAUROC",
     "BinaryAUPRC",
     "BinaryAccuracy",
@@ -181,8 +182,17 @@ class BoundedRMSE(BoundedMixin, RMSE):
     pass
 
 
-@MetricRegistry.register("r2")
-class R2Score(torchmetrics.R2Score):
+class TaskAveragedMetric(torchmetrics.Metric):
+    """Score each task on its own rows and report the unweighted mean over tasks.
+
+    Metrics such as R2 and AUROC are not additive over tasks: pooling every task's rows into one
+    vector compares targets across tasks, so a model that only predicts each task's mean (or
+    base rate) scores near 1. Scoring each task separately and averaging matches how the CLI
+    reports test results.
+    """
+
+    full_state_update = False
+
     def __init__(self, task_weights: ArrayLike = 1.0, **kwargs):
         """
         Parameters
@@ -191,12 +201,49 @@ class R2Score(torchmetrics.R2Score):
             .. important::
                 Ignored. Maintained for compatibility with :class:`ChempropMetric`
         """
-        super().__init__()
+        super().__init__(**kwargs)
         task_weights = torch.as_tensor(task_weights, dtype=torch.float).view(1, -1)
         self.register_buffer("task_weights", task_weights)
 
+        self.add_state("preds", default=[], dist_reduce_fx="cat")
+        self.add_state("targets", default=[], dist_reduce_fx="cat")
+        self.add_state("mask", default=[], dist_reduce_fx="cat")
+
+    def __setstate__(self, state):
+        super().__setstate__(state)
+        # metrics pickled in checkpoints from earlier versions lack these states
+        for name in ("preds", "targets", "mask"):
+            if name not in self._defaults:
+                self.add_state(name, default=[], dist_reduce_fx="cat")
+
     def update(self, preds: Tensor, targets: Tensor, mask: Tensor, *args, **kwargs):
-        super().update(preds[mask], targets[mask])
+        if preds.ndim == 1:
+            preds, targets, mask = preds.view(-1, 1), targets.view(-1, 1), mask.view(-1, 1)
+        self.preds.append(preds)
+        self.targets.append(targets)
+        self.mask.append(mask)
+
+    def compute(self) -> Tensor:
+        preds = dim_zero_cat(self.preds)
+        targets = dim_zero_cat(self.targets)
+        mask = dim_zero_cat(self.mask).bool()
+        scores = [
+            self._score(preds[:, i][mask[:, i]], targets[:, i][mask[:, i]])
+            for i in range(preds.shape[1])
+        ]
+        return torch.stack([torch.as_tensor(s, dtype=torch.float) for s in scores]).mean()
+
+    @abstractmethod
+    def _score(self, preds: Tensor, targets: Tensor) -> Tensor:
+        """Score one task's predictions against its targets."""
+
+
+@MetricRegistry.register("r2")
+class R2Score(TaskAveragedMetric):
+    higher_is_better = True
+
+    def _score(self, preds: Tensor, targets: Tensor) -> Tensor:
+        return torchmetrics.functional.r2_score(preds, targets)
 
 
 @LossFunctionRegistry.register("mve")
@@ -478,25 +525,38 @@ class ClassificationMixin:
 
 
 @MetricRegistry.register("roc")
-class BinaryAUROC(ClassificationMixin, torchmetrics.classification.BinaryAUROC):
-    pass
+class BinaryAUROC(TaskAveragedMetric):
+    higher_is_better = True
+
+    def _score(self, preds: Tensor, targets: Tensor) -> Tensor:
+        return torchmetrics.functional.classification.binary_auroc(preds, targets.long())
 
 
 @MetricRegistry.register("prc")
-class BinaryAUPRC(ClassificationMixin, torchmetrics.classification.BinaryPrecisionRecallCurve):
-    def compute(self) -> Tensor:
-        p, r, _ = super().compute()
+class BinaryAUPRC(TaskAveragedMetric):
+    higher_is_better = True
+
+    def _score(self, preds: Tensor, targets: Tensor) -> Tensor:
+        p, r, _ = torchmetrics.functional.classification.binary_precision_recall_curve(
+            preds, targets.long()
+        )
         return auc(r, p)
 
 
 @MetricRegistry.register("accuracy")
-class BinaryAccuracy(ClassificationMixin, torchmetrics.classification.BinaryAccuracy):
-    pass
+class BinaryAccuracy(TaskAveragedMetric):
+    higher_is_better = True
+
+    def _score(self, preds: Tensor, targets: Tensor) -> Tensor:
+        return torchmetrics.functional.classification.binary_accuracy(preds, targets.long())
 
 
 @MetricRegistry.register("f1")
-class BinaryF1Score(ClassificationMixin, torchmetrics.classification.BinaryF1Score):
-    pass
+class BinaryF1Score(TaskAveragedMetric):
+    higher_is_better = True
+
+    def _score(self, preds: Tensor, targets: Tensor) -> Tensor:
+        return torchmetrics.functional.classification.binary_f1_score(preds, targets.long())
 
 
 @LossFunctionRegistry.register("dirichlet")
