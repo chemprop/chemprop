@@ -344,7 +344,6 @@ class SpectralFFN(_FFNPredictorBase):
 
     def __init__(
         self,
-        spectral_activation: str | None = "exp",
         n_tasks: int = 1,
         input_dim: int = DEFAULT_HIDDEN_DIM,
         hidden_dim: int = 300,
@@ -355,6 +354,8 @@ class SpectralFFN(_FFNPredictorBase):
         task_weights: Tensor | None = None,
         threshold: float | None = None,
         output_transform: UnscaleTransform | None = None,
+        *,
+        spectral_activation: str | None = "exp",
     ):
         task_weights = torch.ones(n_tasks) if task_weights is None else task_weights
         super().__init__(

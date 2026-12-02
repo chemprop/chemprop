@@ -17,11 +17,11 @@ from .message_passing import (
     MulticomponentMessagePassing,
 )
 from .metrics import (
+    JSD,
     MAE,
     MSE,
     RMSE,
     SID,
-    JSD,
     BCELoss,
     BinaryAccuracy,
     BinaryAUPRC,

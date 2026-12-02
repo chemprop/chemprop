@@ -446,7 +446,7 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
         "--splits-column",
         help="Name of the column in the input CSV file containing 'train', 'val', or 'test' for each row.",
     )
-
+    # TODO: Add in v2.1
     # train_data_args.add_argument(
     #     "--spectra-phase-mask-path",
     #     help="Path to a file containing a phase mask array, used for excluding particular regions in spectra predictions.",
