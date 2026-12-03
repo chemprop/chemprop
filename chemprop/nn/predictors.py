@@ -346,7 +346,7 @@ class SpectralFFN(_FFNPredictorBase):
         self,
         n_tasks: int = 1,
         input_dim: int = DEFAULT_HIDDEN_DIM,
-        hidden_dim: int = 300,
+        hidden_dim: int | Sequence[int] = 300,
         n_layers: int = 1,
         dropout: float = 0.0,
         activation: str | nn.Module = "relu",
@@ -357,7 +357,6 @@ class SpectralFFN(_FFNPredictorBase):
         *,
         spectral_activation: str | None = "exp",
     ):
-        task_weights = torch.ones(n_tasks) if task_weights is None else task_weights
         super().__init__(
             n_tasks,
             input_dim,
@@ -382,6 +381,7 @@ class SpectralFFN(_FFNPredictorBase):
                     f"Unknown spectral activation: {spectral_activation}. "
                     "Expected one of 'exp', 'softplus' or None."
                 )
+
         self.spectral_activation = spectral_activation
 
     def forward(self, Z: Tensor) -> Tensor:

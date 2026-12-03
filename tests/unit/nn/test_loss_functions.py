@@ -497,14 +497,6 @@ def test_spectral_excluded_spectra(loss_fn):
     torch.testing.assert_close(loss, loss_fn()(preds[:1], targets[:1], mask[:1]))
 
 
-def test_spectral_negative_targets():
-    """Negative target intensities are clamped to zero with a warning."""
-    preds = torch.tensor([[0.2, 0.3, 0.5]])
-    with pytest.warns(UserWarning, match="Negative spectral target"):
-        loss = SID()(preds, torch.tensor([[-0.1, 0.3, 0.7]]))
-    torch.testing.assert_close(loss, SID()(preds, torch.tensor([[0.0, 0.3, 0.7]])))
-
-
 @pytest.mark.parametrize(
     "preds,targets,mask,weights,n1,n2,expected_loss,method",
     [

@@ -320,7 +320,6 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
         default=3,
         help="Number of classes when running multiclass classification",
     )
-
     extra_mpnn_args.add_argument(
         "--spectral-activation",
         default="exp",
@@ -503,7 +502,7 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
     train_args.add_argument(
         "--show-individual-scores",
         action="store_true",
-        help="Show all scores for individual targets, not just average, at the end.",
+        help="Show all scores for individual targets, not just average, at the end (except for spectral metrics).",
     )
     train_args.add_argument(
         "--task-weights",
@@ -1454,6 +1453,19 @@ def build_datasets(args, train_data, val_data, test_data):
                 else:
                     output = label + " set is empty."
                 logger.info("\n" + output)
+    else:
+        for dataset, label in zip(
+            [train_dset, val_dset, test_dset], ["Training", "Validation", "Test"]
+        ):
+            if isinstance(dataset, MulticomponentDataset):
+                dataset = dataset.datasets[0]
+            if dataset is None:
+                continue
+            Ys = [dataset.Y]
+            if isinstance(dataset, MolAtomBondDataset):
+                Ys += [Y for Y in dataset.atom_Y + dataset.bond_Y if Y is not None]
+            if any((Y < 0).any() for Y in Ys):
+                raise ValueError(f"{label} data contains negative spectral targets.")
 
     return train_dset, val_dset, test_dset
 
@@ -1735,6 +1747,7 @@ def build_MAB_model(
             task_weights=args.task_weights,
             n_classes=args.multiclass_num_classes,
             output_transform=output_transform[0],
+            spectral_activation=args.spectral_activation,
         )
         if args.mol_target_columns is not None
         else None
@@ -1753,6 +1766,7 @@ def build_MAB_model(
             task_weights=args.atom_task_weights,
             n_classes=args.atom_multiclass_num_classes,
             output_transform=output_transform[1],
+            spectral_activation=args.spectral_activation,
         )
         if args.atom_target_columns is not None
         else None
@@ -1771,6 +1785,7 @@ def build_MAB_model(
             task_weights=args.bond_task_weights,
             n_classes=args.bond_multiclass_num_classes,
             output_transform=output_transform[2],
+            spectral_activation=args.spectral_activation,
         )
         if args.bond_target_columns is not None
         else None
@@ -2069,7 +2084,7 @@ def evaluate_and_save_predictions(preds, test_loader, metrics, model_output_dir,
     individual_scores = dict()
     for metric in metrics:
         individual_scores[metric.alias] = []
-        if args.task_type == "spectral":
+        if not getattr(metric, "supports_individual_scores", True):
             individual_scores[metric.alias].append(
                 metric(torch.from_numpy(preds), torch.from_numpy(targets), mask, weights)
             )
@@ -2096,9 +2111,11 @@ def evaluate_and_save_predictions(preds, test_loader, metrics, model_output_dir,
         avg_loss = sum(individual_scores[metric.alias]) / len(individual_scores[metric.alias])
         logger.info(f"test/{metric.alias}: {avg_loss}")
 
-    if args.show_individual_scores and args.task_type != "spectral":
+    if args.show_individual_scores:
         logger.info("Entire Test Set individual results:")
         for metric in metrics:
+            if not getattr(metric, "supports_individual_scores", True):
+                continue
             for i, col in enumerate(args.target_columns):
                 logger.info(f"test/{col}/{metric.alias}: {individual_scores[metric.alias][i]}")
 
@@ -2157,6 +2174,11 @@ def evaluate_and_save_MAB_predictions(
         individual_scores = dict()
         for metric in metrics:
             individual_scores[metric.alias] = []
+            if not getattr(metric, "supports_individual_scores", True):
+                individual_scores[metric.alias].append(
+                    metric(torch.from_numpy(preds), torch.from_numpy(targets), mask, weights)
+                )
+                continue
             for i in range(targets.shape[1]):
                 if "multiclass" in args.task_type:
                     preds_slice = torch.from_numpy(preds[:, i : i + 1, :])
@@ -2182,6 +2204,8 @@ def evaluate_and_save_MAB_predictions(
         if args.show_individual_scores:
             logger.info("Entire Test Set individual results:")
             for metric in metrics:
+                if not getattr(metric, "supports_individual_scores", True):
+                    continue
                 for i, col in enumerate(cols):
                     logger.info(f"test/{col}/{metric.alias}: {individual_scores[metric.alias][i]}")
 

@@ -1,6 +1,5 @@
 from abc import abstractmethod
 from typing import Literal
-import warnings
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -554,7 +553,13 @@ class _SpectralMetric(ChempropMetric):
     averaged over the remaining spectra.
     """
 
-    threshold: float | None = None
+    # spectra are evaluated as a whole, not per target
+    supports_individual_scores = False
+
+    def __init__(self, task_weights: ArrayLike = 1.0, threshold: float | None = None):
+        super().__init__(task_weights)
+
+        self.threshold = threshold
 
     def update(
         self,
@@ -573,9 +578,6 @@ class _SpectralMetric(ChempropMetric):
 
         if self.threshold is not None:
             preds = preds.clamp(min=self.threshold)
-        if (targets < 0).any():
-            warnings.warn("Negative spectral target intensities were clamped to zero.")
-            targets = targets.clamp(min=0)
 
         preds = preds.masked_fill(~mask, 0)
         targets = targets.masked_fill(~mask, 0)
@@ -590,28 +592,18 @@ class _SpectralMetric(ChempropMetric):
         self.total_loss += L.sum()
         self.num_samples += valid.sum()
 
+    def extra_repr(self) -> str:
+        return f"threshold={self.threshold}"
+
 
 @LossFunctionRegistry.register("sid")
 @MetricRegistry.register("sid")
 class SID(_SpectralMetric):
-    def __init__(self, task_weights: ArrayLike = 1.0, threshold: float | None = None, **kwargs):
-        super().__init__(task_weights, **kwargs)
-
-        self.threshold = threshold
-
     def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
         # an additive epsilon keeps zero intensities finite without zeroing small gradients
         eps = 1e-8
 
         return (preds - targets) * ((preds + eps).log() - (targets + eps).log())
-
-    def extra_repr(self) -> str:
-        return f"threshold={self.threshold}"
-
-
-def _safe_log(x: Tensor) -> Tensor:
-    """Take the log of nonnegative `x`, giving 0 at 0 so that 0 * log(0) = 0 with finite gradients"""
-    return x.masked_fill(x == 0, 1).log()
 
 
 @LossFunctionRegistry.register("jsd")
@@ -619,26 +611,18 @@ def _safe_log(x: Tensor) -> Tensor:
 class JSD(_SpectralMetric):
     def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
         med = (preds + targets) * 0.5
+        # zeros are replaced by one before the log, so 0 * log(0) = 0 with finite gradients
+        log_p, log_t, log_m = (x.masked_fill(x == 0, 1).log() for x in (preds, targets, med))
 
-        return 0.5 * preds * (_safe_log(preds) - _safe_log(med)) + 0.5 * targets * (
-            _safe_log(targets) - _safe_log(med)
-        )
+        return 0.5 * preds * (log_p - log_m) + 0.5 * targets * (log_t - log_m)
 
 
 @LossFunctionRegistry.register(["wasserstein", "earthmovers"])  # "earthmovers" is the previous name
 @MetricRegistry.register("wasserstein")
 class Wasserstein(_SpectralMetric):
-    def __init__(self, task_weights: ArrayLike = 1.0, threshold: float | None = None):
-        super().__init__(task_weights)
-
-        self.threshold = threshold
-
     def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
         # terms at masked bins are kept, so moving mass across missing bins still costs distance
         return (targets.cumsum(1) - preds.cumsum(1)).abs()
-
-    def extra_repr(self) -> str:
-        return f"threshold={self.threshold}"
 
 
 @LossFunctionRegistry.register(["quantile", "pinball"])
