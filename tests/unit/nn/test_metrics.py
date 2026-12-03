@@ -276,3 +276,42 @@ def test_metric_integeration(loss_fn, metric_fn, train_step, forward, targets, m
 
     for value in val_metrics:
         assert abs(float(value) - test_metric) <= 0.01 * max(abs(float(value)), abs(test_metric))
+
+
+def test_multitask_metrics_score_each_task_then_average():
+    # Two tasks on very different scales. Predicting only each task's mean has no skill on
+    # either task, so the multitask score must be near zero, not near one.
+    torch.manual_seed(0)
+    n = 200
+    targets = torch.stack([torch.randn(n), 100 + 10 * torch.randn(n)], 1)
+    preds = torch.tensor([0.0, 100.0]).expand(n, 2) + 0.01 * torch.randn(n, 2)
+    mask = torch.ones_like(targets, dtype=torch.bool)
+
+    metric = R2Score()
+    metric.update(preds, targets, mask)
+    per_task = [
+        R2Score()(preds[:, i : i + 1], targets[:, i : i + 1], mask[:, i : i + 1]) for i in range(2)
+    ]
+
+    assert metric.compute() == pytest.approx(sum(per_task) / 2)
+    assert abs(metric.compute()) < 0.05
+
+
+def test_multitask_auroc_scores_each_task_then_averages():
+    # Two tasks with different base rates. A score equal to each task's base rate cannot rank
+    # within a task, so the multitask AUROC must be near 0.5.
+    torch.manual_seed(0)
+    n = 200
+    targets = torch.stack([torch.rand(n) < 0.1, torch.rand(n) < 0.9], 1).float()
+    preds = torch.tensor([0.1, 0.9]).expand(n, 2) + 0.001 * torch.rand(n, 2)
+    mask = torch.tensor([[True, True]] * (n - 10) + [[False, True]] * 10)
+
+    metric = BinaryAUROC()
+    metric.update(preds, targets, mask)
+    per_task = [
+        BinaryAUROC()(preds[:, i : i + 1], targets[:, i : i + 1], mask[:, i : i + 1])
+        for i in range(2)
+    ]
+
+    assert metric.compute() == pytest.approx(sum(per_task) / 2)
+    assert abs(metric.compute() - 0.5) < 0.1
