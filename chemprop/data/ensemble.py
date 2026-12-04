@@ -113,12 +113,20 @@ class EnsembleDataset:
             Y = self._scalers[k].transform(Y)
         return _MemberView(self.dataset, indices, Y)
 
-    def normalize_targets(self) -> list[StandardScaler]:
+    def normalize_targets(
+        self, scalers: Sequence[StandardScaler] | None = None
+    ) -> list[StandardScaler]:
         """Normalize the targets of each member with a :class:`StandardScaler` fit to the raw
         targets of the member's training data.
 
         From then on, the training and validation data of member ``k`` have targets scaled by the
         ``k``-th scaler. The targets of :attr:`dataset` are not changed.
+
+        Parameters
+        ----------
+        scalers : Sequence[StandardScaler] | None, default=None
+            the scaler of each member, to use instead of fitting new ones, e.g., the scalers of
+            members that continue training from saved models
 
         Returns
         -------
@@ -128,17 +136,26 @@ class EnsembleDataset:
         Raises
         ------
         ValueError
-            if a task has no target in the training data of a member
+            if a task has no target in the training data of a member, or if the number of given
+            scalers is not the number of members
         """
-        scalers = []
-        for k, idxs in enumerate(self._train_idxs):
-            Y = self.dataset._Y[idxs]
-            unlabeled_tasks = np.flatnonzero(~np.isfinite(Y).any(0))
-            if len(unlabeled_tasks) > 0:
-                raise ValueError(
-                    f"The training data of member {k} have no target for task {unlabeled_tasks[0]}!"
-                )
-            scalers.append(StandardScaler().fit(Y))
+        if scalers is None:
+            scalers = []
+            for k, idxs in enumerate(self._train_idxs):
+                Y = self.dataset._Y[idxs]
+                unlabeled_tasks = np.flatnonzero(~np.isfinite(Y).any(0))
+                if len(unlabeled_tasks) > 0:
+                    raise ValueError(
+                        f"The training data of member {k} have no target for task "
+                        f"{unlabeled_tasks[0]}!"
+                    )
+                scalers.append(StandardScaler().fit(Y))
+        elif len(scalers) != self.n_members:
+            raise ValueError(
+                f"There must be one scaler per member! got: {len(scalers)} scalers "
+                f"for {self.n_members} members"
+            )
+        scalers = list(scalers)
         self._scalers = scalers
 
         return scalers

@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from sklearn.preprocessing import StandardScaler
 import torch
 
 from chemprop.data import CuikmolmakerDataset, EnsembleDataset, MoleculeDatapoint, MoleculeDataset
@@ -45,6 +46,15 @@ def test_normalize_targets_fits_one_scaler_per_member(ens, dataset, raw):
         np.testing.assert_allclose(ens.train_view(k)[0].y, ens.train_view(k).Y[0])
     assert np.isnan(ens.train_view(0).Y[5, 1])  # row 7 is the 6th training row of member 0
     np.testing.assert_array_equal(dataset._Y, raw)
+
+
+def test_normalize_targets_uses_the_given_scalers(ens, raw):
+    given = [StandardScaler().fit(raw + k) for k in range(3)]
+    assert ens.normalize_targets(given) == given
+    for k, scaler in enumerate(given):
+        np.testing.assert_allclose(ens.val_view(k).Y, scaler.transform(raw[VAL_INDICES[k]]))
+    with pytest.raises(ValueError, match="one scaler per member"):
+        ens.normalize_targets(given[:2])
 
 
 @pytest.mark.parametrize(
