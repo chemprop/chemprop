@@ -1,12 +1,7 @@
 import numpy as np
 import pytest
 
-from chemprop.data import (
-    CuikmolmakerDataset,
-    EnsembleDataset,
-    MoleculeDatapoint,
-    MoleculeDataset,
-)
+from chemprop.data import CuikmolmakerDataset, EnsembleDataset, MoleculeDatapoint, MoleculeDataset
 
 SMIS = ["C", "CC", "CCC", "CCCC", "CO", "CCO", "CCCO", "CN", "CCN", "CCCN", "CCl"]
 VAL_INDICES = [[0, 1], [2, 3], [4, 5]]
@@ -83,3 +78,46 @@ def test_task_without_labels_in_a_members_training_rows(raw):
     raw[2:, 1] = np.nan  # member 0 validates on the only labeled rows of task 1
     with pytest.raises(ValueError, match="task 1"):
         EnsembleDataset(make_dataset(raw, SMIS[:10]), VAL_INDICES).normalize_targets()
+
+
+def unlabeled_dataset(n):
+    return MoleculeDataset([MoleculeDatapoint.from_smi(s) for s in SMIS[:n]])
+
+
+def targets_of(batch):
+    return batch.Y[:, 0].tolist()
+
+
+def test_each_member_gets_batches_of_its_own_rows():
+    ens = EnsembleDataset(make_dataset(np.arange(11.0)[:, None]), VAL_INDICES)
+    steps = [batch for batch, _, _ in ens.train_dataloader(batch_size=4)]
+    assert len(steps) == 2 and all(len(step) == 3 for step in steps)  # the batch of one is dropped
+    assert all(len(b.bmg) == 4 for step in steps for b in step)
+    for k in range(3):
+        seen = sum((targets_of(step[k]) for step in steps), [])
+        assert len(set(seen)) == 8 and set(seen) <= set(ens.train(k).Y[:, 0])
+
+
+def test_unlabeled_loader_is_cycled_across_epochs():
+    labeled = make_dataset(np.arange(11.0)[:, None])
+    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(6)).train_dataloader(4, 4)
+    sizes = [len(batch[3][0]) for _ in range(2) for batch, _, _ in loader]
+    assert sizes == [4, 2, 4, 2]
+    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(3)).train_dataloader(4, 4)
+    assert [len(batch[3][0]) for batch, _, _ in loader] == [3, 3]
+
+
+def test_val_dataloaders_keep_the_given_order():
+    val_indices = [[5, 0, 3, 1, 4], [6], [7, 8]]
+    ens = EnsembleDataset(make_dataset(np.arange(11.0)[:, None]), val_indices)
+    loaders = ens.val_dataloaders(batch_size=1)
+    assert len(loaders) == 3
+    for k, loader in enumerate(loaders):
+        assert sum((targets_of(b) for b in loader), []) == val_indices[k]
+    first = list(ens.val_dataloaders(batch_size=4)[0])
+    assert sum((targets_of(b) for b in first), []) == [
+        5.0,
+        0.0,
+        3.0,
+        1.0,
+    ]  # the batch of one is dropped
