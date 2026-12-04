@@ -45,8 +45,8 @@ class EnsembleMPNN(pl.LightningModule):
     units of the targets, so they are not comparable with the validation metrics.
 
     A :class:`~chemprop.callbacks.MemberCheckpoint` keeps each member as it was at the epoch of its
-    own lowest validation loss, while the ensemble itself ends training with the weights of the
-    last epoch.
+    own best validation score, by default its lowest validation loss, while the ensemble itself
+    ends training with the weights of the last epoch.
 
     Parameters
     ----------

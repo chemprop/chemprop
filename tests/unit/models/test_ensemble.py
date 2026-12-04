@@ -201,8 +201,9 @@ class StubTrainer:
         self.callback_metrics = {}
 
 
-def run_epochs(checkpoint, ensemble, losses, trainer=None, start=0):
-    """Feed one validation loss per member and epoch, changing the weights between epochs"""
+def run_epochs(checkpoint, ensemble, losses, trainer=None, start=0, monitor="val_loss"):
+    """Feed one value of the monitored metric per member and epoch, changing the weights between
+    epochs"""
     if trainer is None:
         trainer = StubTrainer()
         checkpoint.setup(trainer, ensemble, "fit")
@@ -212,7 +213,7 @@ def run_epochs(checkpoint, ensemble, losses, trainer=None, start=0):
                 member.predictor.ffn[-1][-1].bias.fill_(epoch)
         trainer.current_epoch = epoch
         trainer.callback_metrics = {
-            f"member{k}_val_loss": torch.tensor(v) for k, v in enumerate(epoch_losses)
+            f"member{k}_{monitor}": torch.tensor(v) for k, v in enumerate(epoch_losses)
         }
         checkpoint.on_validation_end(trainer, ensemble)
     return trainer
@@ -247,6 +248,17 @@ def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_
     assert checkpoint.best_epochs == [0, 2] and trainer.should_stop
 
 
+def test_checkpoint_monitors_a_metric_in_a_mode_with_a_min_delta(tmp_path):
+    ensemble = EnsembleMPNN([member(), member()])
+    checkpoint = MemberCheckpoint(tmp_path, monitor="val/r2", mode="max", min_delta=0.5)
+
+    run_epochs(checkpoint, ensemble, [[1.0, 1.0], [1.2, 3.0], [1.1, 2.0]], monitor="val/r2")
+
+    assert checkpoint.best_epochs == [0, 1] and checkpoint.best_scores == [1.0, 3.0]
+    with pytest.raises(ValueError):
+        MemberCheckpoint(tmp_path, mode="lowest")
+
+
 def fit_with_checkpoint(dirpath, max_epochs, ckpt_path=None):
     data = EnsembleDataset(dataset(np.arange(11.0)[:, None]), [[0, 1], [2, 3]])
     checkpoint, ensemble = MemberCheckpoint(dirpath), EnsembleMPNN([member(), member()])
@@ -257,15 +269,15 @@ def fit_with_checkpoint(dirpath, max_epochs, ckpt_path=None):
 def test_checkpoint_acts_only_while_fitting_and_survives_a_resume(tmp_path):
     trainer, ensemble, data, checkpoint = fit_with_checkpoint(tmp_path / "members", 2)
     trainer.save_checkpoint(tmp_path / "last.ckpt")
-    best = list(checkpoint.best_losses)
+    best = list(checkpoint.best_scores)
 
-    checkpoint.best_losses = [float("inf")] * 2  # any loss would be an improvement while fitting
+    checkpoint.best_scores = [float("inf")] * 2  # any loss would be an improvement while fitting
     trainer.validate(ensemble, data.val_dataloaders(), verbose=False)
-    assert checkpoint.best_losses == [float("inf")] * 2
+    assert checkpoint.best_scores == [float("inf")] * 2
 
     # resuming at the last epoch trains no further: the state comes from the checkpoint
     _, _, _, resumed = fit_with_checkpoint(tmp_path / "members", 2, tmp_path / "last.ckpt")
-    assert resumed.best_losses == best
+    assert resumed.best_scores == best
 
     with pytest.raises(FileExistsError):  # a new fit must not mix its members with those of another
         fit_with_checkpoint(tmp_path / "members", 2)

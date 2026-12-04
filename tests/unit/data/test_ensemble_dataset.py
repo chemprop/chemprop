@@ -87,6 +87,15 @@ def test_each_member_gets_shuffled_batches_of_its_own_rows():
         assert seen != sorted(seen)
 
 
+def test_class_balance_gives_each_member_as_many_actives_as_inactives():
+    Y = np.zeros((11, 1))
+    Y[[0, 2, 4, 6]] = 1.0
+    ens = EnsembleDataset(make_dataset(Y), VAL_INDICES)
+    steps = [batch for batch, _, _ in ens.train_dataloader(batch_size=2, class_balance=True)]
+    assert len(steps) == 3  # each member trains on 3 actives and 6 inactives
+    assert all(sorted(targets_of(b)) == [0.0, 1.0] for step in steps for b in step)
+
+
 def test_unlabeled_loader_is_cycled_across_epochs():
     labeled = make_dataset(np.arange(11.0)[:, None])
     # 9 training rows per member: 3 steps per epoch of 3 rows; 6 unlabeled rows in batches of 4

@@ -148,6 +148,7 @@ class EnsembleDataset:
         batch_size: int = 64,
         unlabeled_batch_size: int | None = None,
         num_workers: int = 0,
+        class_balance: bool = False,
         seed: int | None = None,
     ) -> CombinedLoader:
         """Build the training dataloader of the ensemble.
@@ -168,6 +169,9 @@ class EnsembleDataset:
             the number of unlabeled data in a batch. If ``None``, ``batch_size`` is used.
         num_workers : int, default=0
             the number of workers used to build batches
+        class_balance : bool, default=False
+            whether each member's batches should have as many actives as inactives (see
+            :func:`~chemprop.data.build_dataloader`). The unlabeled data are not affected.
         seed : int | None, default=None
             the random seed for shuffling. Member ``k`` uses ``seed + k`` and the unlabeled data
             ``seed + n_members``. If ``None``, the data are shuffled with the global random state.
@@ -182,7 +186,7 @@ class EnsembleDataset:
             return None if seed is None else seed + i
 
         loaders = [
-            build_dataloader(self.train_view(k), batch_size, num_workers, seed=seed_of(k))
+            build_dataloader(self.train_view(k), batch_size, num_workers, class_balance, seed_of(k))
             for k in range(self.n_members)
         ]
         if self.unlabeled is not None:
