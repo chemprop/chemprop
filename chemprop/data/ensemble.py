@@ -1,4 +1,3 @@
-import logging
 from typing import Iterator, Sequence
 
 from lightning.pytorch.utilities.combined_loader import CombinedLoader
@@ -6,10 +5,8 @@ import numpy as np
 from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader, Dataset
 
-from chemprop.data.collate import collate_batch
+from chemprop.data.dataloader import build_dataloader
 from chemprop.data.datasets import Datum, MoleculeDataset, ReactionDataset
-
-logger = logging.getLogger(__name__)
 
 _SUPPORTED_DATASETS = (MoleculeDataset, ReactionDataset)
 
@@ -100,15 +97,16 @@ class EnsembleDataset:
         """the number of members of the ensemble"""
         return len(self._val_idxs)
 
-    def train(self, k: int) -> Dataset:
+    def train_view(self, k: int) -> Dataset:
         """the training data of member ``k``"""
         return self._view(self._train_idxs[k], k)
 
-    def val(self, k: int) -> Dataset:
+    def val_view(self, k: int) -> Dataset:
         """the validation data of member ``k``"""
         return self._view(self._val_idxs[k], k)
 
     def _view(self, indices: np.ndarray, k: int) -> _MemberView:
+        # the raw targets, which `normalize_targets` of the dataset itself leaves unchanged
         Y = self.dataset._Y[indices]
         if self._scalers is not None:
             Y = self._scalers[k].transform(Y)
@@ -145,7 +143,11 @@ class EnsembleDataset:
         return scalers
 
     def train_dataloader(
-        self, batch_size: int = 64, unlabeled_batch_size: int | None = None, num_workers: int = 0
+        self,
+        batch_size: int = 64,
+        unlabeled_batch_size: int | None = None,
+        num_workers: int = 0,
+        seed: int | None = None,
     ) -> CombinedLoader:
         """Build the training dataloader of the ensemble.
 
@@ -154,8 +156,8 @@ class EnsembleDataset:
         ``unlabeled_batch_size`` unlabeled data if there are any. An epoch is a pass over the
         largest training set of a member, so the members with less training data start a new pass
         before the epoch ends. The unlabeled data are cycled: a pass over them continues into the
-        next epoch. As in :func:`~chemprop.data.build_dataloader`, a final batch of a single datum
-        is dropped.
+        next epoch. Each dataloader is built with :func:`~chemprop.data.build_dataloader`, which
+        drops a final batch of a single datum.
 
         Parameters
         ----------
@@ -165,30 +167,37 @@ class EnsembleDataset:
             the number of unlabeled data in a batch. If ``None``, ``batch_size`` is used.
         num_workers : int, default=0
             the number of workers used to build batches
+        seed : int | None, default=None
+            the random seed for shuffling. Member ``k`` uses ``seed + k`` and the unlabeled data
+            ``seed + n_members``. If ``None``, the data are shuffled with the global random state.
 
         Returns
         -------
         CombinedLoader
             the dataloader
         """
+
+        def seed_of(i: int) -> int | None:
+            return None if seed is None else seed + i
+
         loaders = [
-            _dataloader(
-                self.train(k), batch_size, num_workers, True, len(self.train(k)) % batch_size == 1
-            )
+            build_dataloader(self.train_view(k), batch_size, num_workers, seed=seed_of(k))
             for k in range(self.n_members)
         ]
         if self.unlabeled is not None:
-            u_batch_size = unlabeled_batch_size or batch_size
-            drop_last = len(self.unlabeled) % u_batch_size == 1
-            unlabeled = _dataloader(self.unlabeled, u_batch_size, num_workers, True, drop_last)
+            unlabeled = build_dataloader(
+                self.unlabeled,
+                unlabeled_batch_size or batch_size,
+                num_workers,
+                seed=seed_of(self.n_members),
+            )
             loaders.append(_CycledLoader(unlabeled, max(len(loader) for loader in loaders)))
 
         return CombinedLoader(loaders, mode="max_size_cycle")
 
     def val_dataloaders(self, batch_size: int = 64, num_workers: int = 0) -> list[DataLoader]:
-        """Build the validation dataloaders of the ensemble, one for each member.
-
-        As in :func:`~chemprop.data.build_dataloader`, a final batch of a single datum is dropped.
+        """Build the validation dataloaders of the ensemble, one for each member, with
+        :func:`~chemprop.data.build_dataloader`, which drops a final batch of a single datum.
 
         Parameters
         ----------
@@ -201,34 +210,19 @@ class EnsembleDataset:
         -------
         list[DataLoader]
             the dataloader of each member, in member order
+
+        Raises
+        ------
+        ValueError
+            if a member would be left without validation data
         """
         if any(len(idxs) == 1 for idxs in self._val_idxs) and batch_size > 1:
             k = next(k for k, idxs in enumerate(self._val_idxs) if len(idxs) == 1)
             raise ValueError(f"The single validation datum of member {k} would be dropped!")
         return [
-            _dataloader(
-                self.val(k), batch_size, num_workers, False, len(self.val(k)) % batch_size == 1
-            )
+            build_dataloader(self.val_view(k), batch_size, num_workers, shuffle=False)
             for k in range(self.n_members)
         ]
-
-
-def _dataloader(
-    dataset: Dataset, batch_size: int, num_workers: int, shuffle: bool, drop_last: bool
-) -> DataLoader:
-    if drop_last:
-        logger.warning(
-            f"Dropping last batch of size 1 to avoid issues with batch normalization "
-            f"(dataset size = {len(dataset)}, batch_size = {batch_size})"
-        )
-    return DataLoader(
-        dataset,
-        batch_size,
-        shuffle,
-        num_workers=num_workers,
-        collate_fn=collate_batch,
-        drop_last=drop_last,
-    )
 
 
 class _CycledLoader:

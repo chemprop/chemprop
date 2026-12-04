@@ -40,9 +40,9 @@ def test_normalize_targets_fits_one_scaler_per_member(ens, dataset, raw):
     scalers = ens.normalize_targets()
     for k, scaler in enumerate(scalers):
         np.testing.assert_allclose(scaler.mean_, np.nanmean(raw[train_rows(k)], 0))
-        np.testing.assert_allclose(ens.val(k).Y, scaler.transform(raw[VAL_INDICES[k]]))
-        np.testing.assert_allclose(ens.train(k)[0].y, ens.train(k).Y[0])
-    assert np.isnan(ens.train(0).Y[5, 1])  # row 7 is the 6th training row of member 0
+        np.testing.assert_allclose(ens.val_view(k).Y, scaler.transform(raw[VAL_INDICES[k]]))
+        np.testing.assert_allclose(ens.train_view(k)[0].y, ens.train_view(k).Y[0])
+    assert np.isnan(ens.train_view(0).Y[5, 1])  # row 7 is the 6th training row of member 0
     np.testing.assert_array_equal(dataset._Y, raw)
 
 
@@ -86,7 +86,7 @@ def test_each_member_gets_shuffled_batches_of_its_own_rows():
     assert all(len(b.bmg) == 4 for step in steps for b in step)
     for k in range(3):
         seen = sum((targets_of(step[k]) for step in steps), [])
-        assert len(set(seen)) == 8 and set(seen) <= set(ens.train(k).Y[:, 0])
+        assert len(set(seen)) == 8 and set(seen) <= set(ens.train_view(k).Y[:, 0])
         assert seen != sorted(seen)
 
 
@@ -102,6 +102,23 @@ def test_unlabeled_loader_is_cycled_across_epochs():
     # a final unlabeled batch of one is dropped (batch normalization needs two)
     loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(5)).train_dataloader(3, 4)
     assert [len(batch[3][0]) for batch, _, _ in loader] == [4, 4, 4]
+
+
+def test_seeded_training_batches_are_reproducible():
+    ens = EnsembleDataset(make_dataset(np.arange(11.0)[:, None]), VAL_INDICES, unlabeled_dataset(6))
+
+    def epoch(seed):
+        return [
+            [targets_of(b) for b in batch[:3]] for batch, _, _ in ens.train_dataloader(3, seed=seed)
+        ]
+
+    assert epoch(1) == epoch(1) != epoch(2)
+    # each member has its own order: the positions in their views of the first batch differ
+    positions = [
+        [list(ens.train_view(k).Y[:, 0]).index(t) for t in targets]
+        for k, targets in enumerate(epoch(1)[0])
+    ]
+    assert positions != [positions[0]] * 3
 
 
 def test_val_dataloaders_keep_the_given_order(caplog):

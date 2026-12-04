@@ -1,18 +1,16 @@
+from __future__ import annotations
+
 import io
 import logging
-from os import PathLike
-from pathlib import Path
 from typing import Iterable, Sequence
 
 from lightning import pytorch as pl
-from lightning.pytorch.trainer.states import TrainerFn
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
 from chemprop.data import BatchMolGraph, TrainingBatch
 from chemprop.models.model import MPNN
-from chemprop.models.utils import save_model
 from chemprop.nn.predictors import (
     BinaryClassificationFFN,
     MulticlassClassificationFFN,
@@ -43,11 +41,13 @@ class EnsembleMPNN(pl.LightningModule):
 
     There is a validation dataloader for each member, as given by
     :meth:`~chemprop.data.EnsembleDataset.val_dataloaders`. The validation loss of member ``k`` is
-    logged as ``val_loss_k`` and their mean as ``val_loss``. Use a
-    :class:`~chemprop.models.MemberCheckpoint` to keep each member as it was at the epoch of its
+    logged as ``member{k}_val_loss`` and their mean as ``val_loss``; the other metrics of the
+    members are logged likewise, as ``member{k}_val/<metric>`` and ``val/<metric>``. The test
+    metrics are those of the first member, calculated on the predictions of the ensemble. Use a
+    :class:`~chemprop.callbacks.MemberCheckpoint` to keep each member as it was at the epoch of its
     own lowest validation loss. After training, the ensemble itself holds the weights of the last
     epoch: to predict with the best members, load them from
-    :attr:`~chemprop.models.MemberCheckpoint.best_model_paths` with :meth:`MPNN.load_from_file`.
+    :attr:`~chemprop.callbacks.MemberCheckpoint.best_model_paths` with :meth:`MPNN.load_from_file`.
 
     Parameters
     ----------
@@ -114,6 +114,8 @@ class EnsembleMPNN(pl.LightningModule):
         self.members = nn.ModuleList(members)
         if len(self.members) == 0:
             raise ValueError("arg 'members' must not be empty!")
+        self.save_hyperparameters(ignore=["members"])
+        self.hparams["members"] = [member.hparams for member in self.members]
         self.agreement_weight = agreement_weight
         self.agreement_warmup_epochs = agreement_warmup_epochs
         self.warmup_epochs = warmup_epochs
@@ -134,6 +136,9 @@ class EnsembleMPNN(pl.LightningModule):
             raise ValueError("All members must have the same number of tasks!")
         if len({getattr(predictor, "n_classes", None) for predictor in predictors}) > 1:
             raise ValueError("All members must have the same number of classes!")
+
+        # the metrics of the first member, without its loss, for the test of the ensemble
+        self.metrics = nn.ModuleList([m.clone() for m in self.members[0].metrics[:-1]])
 
     def forward(
         self, bmg: BatchMolGraph, V_d: Tensor | None = None, X_d: Tensor | None = None
@@ -236,21 +241,45 @@ class EnsembleMPNN(pl.LightningModule):
 
         mask = targets.isfinite()
         targets = targets.nan_to_num(nan=0.0)
-        preds = member.predictor.train_step(member.fingerprint(bmg, V_d, X_d))
-        member.metrics[-1].update(preds, targets, mask, weights, lt_mask, gt_mask)
+        Z = member.fingerprint(bmg, V_d, X_d)
+        member.metrics[-1].update(
+            member.predictor.train_step(Z), targets, mask, weights, lt_mask, gt_mask
+        )
+        # the other metrics as `MPNN` calculates them, with unit weights
+        preds, weights = member.predictor(Z), torch.ones_like(weights)
+        for m in member.metrics[:-1]:
+            m.update(preds, targets, mask, weights, lt_mask, gt_mask)
 
     def on_validation_epoch_end(self) -> None:
         if not all(member.metrics[-1].update_called for member in self.members):
             for member in self.members:
-                member.metrics[-1].reset()
+                for m in member.metrics:
+                    m.reset()
             raise ValueError("Each member needs its own validation dataloader with data!")
 
-        losses = []
+        values = {}
         for i, member in enumerate(self.members):
-            losses.append(member.metrics[-1].compute())
-            self.log(f"val_loss_{i}", losses[-1])
-            member.metrics[-1].reset()
-        self.log("val_loss", torch.stack(losses).mean(), prog_bar=True)
+            for m, name in zip(
+                member.metrics, [f"val/{m.alias}" for m in member.metrics[:-1]] + ["val_loss"]
+            ):
+                value = m.compute()
+                self.log(f"member{i}_{name}", value)
+                values.setdefault(name, []).append(value)
+                m.reset()
+        for name, member_values in values.items():
+            if len(member_values) == len(self.members):
+                self.log(name, torch.stack(member_values).mean(), prog_bar=name == "val_loss")
+
+    def test_step(self, batch: TrainingBatch, batch_idx: int = 0):
+        bmg, V_d, X_d, targets, weights, lt_mask, gt_mask = batch
+
+        mask = targets.isfinite()
+        targets = targets.nan_to_num(nan=0.0)
+        preds = self(bmg, V_d, X_d)
+        weights = torch.ones_like(weights)
+        for m in self.metrics:
+            m.update(preds, targets, mask, weights, lt_mask, gt_mask)
+            self.log(f"test/{m.alias}", m, batch_size=len(bmg))
 
     def predict_step(self, batch: TrainingBatch, batch_idx: int, dataloader_idx: int = 0) -> Tensor:
         bmg, V_d, X_d, *_ = batch
@@ -260,6 +289,42 @@ class EnsembleMPNN(pl.LightningModule):
     # the optimizer and learning rate schedule of an `MPNN`, over the parameters of all members
     configure_optimizers = MPNN.configure_optimizers
 
+    @classmethod
+    def load_from_checkpoint(
+        cls, checkpoint_path, map_location=None, *, strict: bool = True, **kwargs
+    ) -> EnsembleMPNN:
+        """Load an ensemble from a checkpoint written during training.
+
+        Parameters
+        ----------
+        checkpoint_path : PathLike
+            the path of the checkpoint
+        map_location : optional
+            where to load the tensors, as in :func:`torch.load`
+        strict : bool, default=True
+            whether the checkpoint must hold exactly the parameters of each member
+        **kwargs
+            hyperparameters of the ensemble to use instead of those in the checkpoint
+        """
+        d = torch.load(checkpoint_path, map_location, weights_only=False)
+        hparams = dict(d["hyper_parameters"])
+
+        members = []
+        for i, member_hparams in enumerate(hparams.pop("members")):
+            prefix = f"members.{i}."
+            state_dict = {
+                key.removeprefix(prefix): value
+                for key, value in d["state_dict"].items()
+                if key.startswith(prefix)
+            }
+            # `MPNN.load_from_file` builds a model from a file, so write the member's to memory
+            buffer = io.BytesIO()
+            torch.save({"hyper_parameters": member_hparams, "state_dict": state_dict}, buffer)
+            buffer.seek(0)
+            members.append(MPNN.load_from_file(buffer, map_location, strict))
+
+        return cls(members, **hparams | kwargs)
+
 
 def _scale_of(member: MPNN) -> tuple[Tensor | float, Tensor | float]:
     """the mean and scale of the targets of a regression member"""
@@ -267,117 +332,3 @@ def _scale_of(member: MPNN) -> tuple[Tensor | float, Tensor | float]:
     if isinstance(transform, UnscaleTransform):
         return transform.mean, transform.scale
     return 0.0, 1.0
-
-
-class MemberCheckpoint(pl.Callback):
-    """Save each member of an :class:`EnsembleMPNN` at the epoch of its own lowest validation loss.
-
-    Member ``k`` is saved with :func:`~chemprop.models.save_model` to ``dirpath/model_k/best.pt``
-    whenever its validation loss ``val_loss_k`` reaches a new minimum, so the files are those of
-    an ensemble of separately trained models, and ``chemprop predict --model-paths dirpath`` gives
-    the predictions of the ensemble. With ``patience``, a member whose validation loss has not
-    improved for ``patience`` epochs is not saved again, and training stops when this is the case
-    for every member. Validation outside of :meth:`~lightning.pytorch.Trainer.fit` saves nothing.
-    The state of the callback is saved in Lightning checkpoints, so training can be resumed, but a
-    new training raises an error if ``dirpath`` already holds members.
-
-    Parameters
-    ----------
-    dirpath : PathLike
-        the directory to save the members in
-    patience : int | None, default=None
-        the number of epochs without improvement after which a member is no longer saved. If
-        ``None``, every member is saved at its best epoch over the whole training.
-    output_columns : list[str] | None, default=None
-        the names of the targets, saved with each member
-
-    Attributes
-    ----------
-    best_epochs : list[int]
-        the epoch at which each member was saved, or -1 if it was never saved
-    best_losses : list[float]
-        the validation loss of each member at that epoch
-    best_model_paths : list[Path]
-        the file of each member
-    """
-
-    def __init__(
-        self,
-        dirpath: PathLike,
-        patience: int | None = None,
-        output_columns: list[str] | None = None,
-    ):
-        self.dirpath = Path(dirpath)
-        self.patience = patience
-        self.output_columns = output_columns
-        self.best_epochs: list[int] = []
-        self.best_losses: list[float] = []
-        self.best_model_paths: list[Path] = []
-        self._frozen: list[bool] = []
-
-    def setup(self, trainer: pl.Trainer, pl_module: EnsembleMPNN, stage: str) -> None:
-        if stage == "fit":  # before a resumed training restores the state
-            self._setup(len(pl_module.members))
-
-    def on_fit_start(self, trainer: pl.Trainer, pl_module: EnsembleMPNN) -> None:
-        if all(epoch < 0 for epoch in self.best_epochs) and any(
-            self.dirpath.glob("model_*/best.pt")
-        ):
-            raise FileExistsError(f"'{self.dirpath}' already holds the members of an ensemble!")
-
-    def on_fit_end(self, trainer: pl.Trainer, pl_module: EnsembleMPNN) -> None:
-        for k, epoch in enumerate(self.best_epochs):
-            if epoch < 0:
-                logger.warning(
-                    f"Member {k} never improved on its validation loss and was not saved!"
-                )
-
-    def state_dict(self) -> dict:
-        return {
-            "best_epochs": self.best_epochs,
-            "best_losses": self.best_losses,
-            "frozen": self._frozen,
-        }
-
-    def load_state_dict(self, state_dict: dict) -> None:
-        self.best_epochs = list(state_dict["best_epochs"])
-        self.best_losses = list(state_dict["best_losses"])
-        self._frozen = list(state_dict["frozen"])
-
-    def _setup(self, n_members: int) -> None:
-        self.best_epochs = [-1] * n_members
-        self.best_losses = [float("inf")] * n_members
-        self.best_model_paths = [self.dirpath / f"model_{k}" / "best.pt" for k in range(n_members)]
-        self._frozen = [False] * n_members
-
-    # `EnsembleMPNN` logs the validation losses in its `on_validation_epoch_end`, which Lightning
-    # calls after that of the callbacks, so they are read here
-    def on_validation_end(self, trainer: pl.Trainer, pl_module: EnsembleMPNN) -> None:
-        if trainer.sanity_checking or trainer.state.fn != TrainerFn.FITTING:
-            return
-        if len(self.best_epochs) != len(pl_module.members):
-            self._setup(len(pl_module.members))
-
-        epoch = trainer.current_epoch
-        for k, member in enumerate(pl_module.members):
-            if self._frozen[k]:
-                continue
-            loss = float(trainer.callback_metrics[f"val_loss_{k}"])
-            if loss < self.best_losses[k]:
-                self.best_epochs[k], self.best_losses[k] = epoch, loss
-                self.best_model_paths[k].parent.mkdir(parents=True, exist_ok=True)
-                _save_on_cpu(self.best_model_paths[k], member, self.output_columns)
-            elif self.patience is not None and epoch - self.best_epochs[k] >= self.patience:
-                self._frozen[k] = True
-
-        if all(self._frozen):
-            trainer.should_stop = True
-
-
-def _save_on_cpu(path: Path, member: MPNN, output_columns: list[str] | None) -> None:
-    """Save ``member`` with :func:`~chemprop.models.save_model`, with all tensors on the CPU, as
-    ``chemprop train`` saves its models"""
-    buffer = io.BytesIO()
-    save_model(buffer, member, output_columns)
-    buffer.seek(0)
-    torch.save(torch.load(buffer, map_location="cpu", weights_only=False), path)

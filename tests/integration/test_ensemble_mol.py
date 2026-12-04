@@ -1,11 +1,13 @@
 from lightning import pytorch as pl
 import numpy as np
+import pytest
 import torch
 from torch.utils.data import DataLoader
 
 from chemprop import nn
+from chemprop.callbacks import MemberCheckpoint
 from chemprop.data import EnsembleDataset, MoleculeDatapoint, MoleculeDataset, collate_batch
-from chemprop.models import MPNN, EnsembleMPNN, MemberCheckpoint
+from chemprop.models import MPNN, EnsembleMPNN
 
 N_MEMBERS = 3
 
@@ -44,6 +46,7 @@ def predict(paths, test):
         return torch.stack([m(next(iter(loader)).bmg) for m in members]).mean(0)
 
 
+@pytest.mark.integration
 def test_regression_with_agreement_trains_and_saves_members(tmp_path, mol_regression_data):
     data, test = split(*mol_regression_data)
     scalers = data.normalize_targets()

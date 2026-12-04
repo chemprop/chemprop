@@ -6,8 +6,10 @@ import torch
 from torch.utils.data import DataLoader
 
 from chemprop import nn
+from chemprop.callbacks import MemberCheckpoint
+from chemprop.conf import LIGHTNING_26_COMPAT_ARGS
 from chemprop.data import EnsembleDataset, MoleculeDatapoint, MoleculeDataset, collate_batch
-from chemprop.models import MPNN, EnsembleMPNN, MemberCheckpoint
+from chemprop.models import MPNN, EnsembleMPNN
 
 SMIS = ["C", "CC", "CCC", "CCCC", "CO", "CCO", "CCCO", "CN", "CCN", "CCCN", "CCl"]
 
@@ -132,8 +134,10 @@ def test_validation_scores_member_k_on_loader_k():
         expected = m.training_step(
             next(iter(loader)), 0
         ).item()  # in eval mode, the same arithmetic as the metric
-        assert metrics[f"val_loss_{k}"] == pytest.approx(expected, rel=1e-5)
-    assert metrics["val_loss"] == pytest.approx((metrics["val_loss_0"] + metrics["val_loss_1"]) / 2)
+        assert metrics[f"member{k}_val_loss"] == pytest.approx(expected, rel=1e-5)
+    for name in ("val_loss", f"val/{ensemble.members[0].metrics[0].alias}"):
+        member_values = [metrics[f"member{k}_{name}"] for k in range(2)]
+        assert metrics[name] == pytest.approx(sum(member_values) / 2)
 
     with pytest.raises(ValueError, match="validation"):
         trainer.validate(ensemble, loaders[:1], verbose=False)
@@ -141,17 +145,27 @@ def test_validation_scores_member_k_on_loader_k():
         trainer.validate(ensemble, loaders + loaders[:1], verbose=False)
 
 
-def test_prediction_is_the_mean_of_the_members():
-    ensemble = EnsembleMPNN([member(), member()])
-    loader = DataLoader(dataset(None, SMIS[:5]), 5, collate_fn=collate_batch)
+def test_prediction_and_test_metrics_are_those_of_the_mean_of_the_members(tmp_path):
+    scaled = nn.RegressionFFN(input_dim=16, output_transform=nn.UnscaleTransform([1.0], [2.0]))
+    ensemble = EnsembleMPNN([member(scaled), member()])
+    loader = DataLoader(dataset([[1.0]] * 5, SMIS[:5]), 5, collate_fn=collate_batch)
     trainer = pl.Trainer(logger=False, enable_progress_bar=False, accelerator="cpu")
 
     preds = trainer.predict(ensemble, loader)[0]
+    metrics = trainer.test(ensemble, loader, verbose=False)[0]
 
     bmg = next(iter(loader)).bmg
-    torch.testing.assert_close(
-        preds, torch.stack([m.eval()(bmg) for m in ensemble.members]).mean(0)
+    expected = torch.stack([m.eval()(bmg) for m in ensemble.members]).mean(0)
+    torch.testing.assert_close(preds, expected)
+    alias = ensemble.members[0].metrics[0].alias  # mse
+    assert metrics[f"test/{alias}"] == pytest.approx(
+        ((expected - 1.0) ** 2).mean().item(), rel=1e-5
     )
+
+    trainer.save_checkpoint(tmp_path / "ensemble.ckpt")
+    reloaded = EnsembleMPNN.load_from_checkpoint(tmp_path / "ensemble.ckpt")
+    torch.testing.assert_close(trainer.predict(reloaded, loader)[0], expected)
+    assert reloaded.hparams["agreement_weight"] == ensemble.hparams["agreement_weight"]
 
 
 @pytest.mark.parametrize(
@@ -193,7 +207,7 @@ def run_epochs(checkpoint, ensemble, losses, trainer=None):
                 member.predictor.ffn[-1][-1].bias.fill_(epoch)
         trainer.current_epoch = epoch
         trainer.callback_metrics = {
-            f"val_loss_{k}": torch.tensor(v) for k, v in enumerate(epoch_losses)
+            f"member{k}_val_loss": torch.tensor(v) for k, v in enumerate(epoch_losses)
         }
         checkpoint.on_validation_end(trainer, ensemble)
     return trainer
@@ -225,7 +239,10 @@ def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_
     assert checkpoint.best_epochs == [0, 2]
     trainer.sanity_checking = False
     trainer.current_epoch = 3
-    trainer.callback_metrics = {"val_loss_0": torch.tensor(0.1), "val_loss_1": torch.tensor(0.5)}
+    trainer.callback_metrics = {
+        "member0_val_loss": torch.tensor(0.1),
+        "member1_val_loss": torch.tensor(0.5),
+    }
     checkpoint.on_validation_end(trainer, ensemble)
     assert checkpoint.best_epochs == [0, 2] and trainer.should_stop
 
@@ -243,7 +260,13 @@ def fit_with_checkpoint(dirpath, max_epochs, ckpt_path=None):
         callbacks=[checkpoint],
     )
     ensemble = EnsembleMPNN([member(), member()])
-    trainer.fit(ensemble, data.train_dataloader(4), data.val_dataloaders(), ckpt_path=ckpt_path)
+    trainer.fit(
+        ensemble,
+        data.train_dataloader(4),
+        data.val_dataloaders(),
+        ckpt_path=ckpt_path,
+        **LIGHTNING_26_COMPAT_ARGS,
+    )
     return trainer, ensemble, data, checkpoint
 
 
