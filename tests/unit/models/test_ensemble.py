@@ -137,6 +137,21 @@ def test_validation_scores_member_k_on_loader_k():
 
     with pytest.raises(ValueError, match="validation"):
         trainer.validate(ensemble, loaders[:1], verbose=False)
+    with pytest.raises(ValueError, match="validation"):
+        trainer.validate(ensemble, loaders + loaders[:1], verbose=False)
+
+
+def test_prediction_is_the_mean_of_the_members():
+    ensemble = EnsembleMPNN([member(), member()])
+    loader = DataLoader(dataset(None, SMIS[:5]), 5, collate_fn=collate_batch)
+    trainer = pl.Trainer(logger=False, enable_progress_bar=False, accelerator="cpu")
+
+    preds = trainer.predict(ensemble, loader)[0]
+
+    bmg = next(iter(loader)).bmg
+    torch.testing.assert_close(
+        preds, torch.stack([m.eval()(bmg) for m in ensemble.members]).mean(0)
+    )
 
 
 @pytest.mark.parametrize(
@@ -247,3 +262,15 @@ def test_checkpoint_acts_only_while_fitting_and_survives_a_resume(tmp_path):
 
     with pytest.raises(FileExistsError):  # a new fit must not mix its members with those of another
         fit_with_checkpoint(tmp_path / "members", 2)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_members_are_saved_on_the_cpu(tmp_path):
+    ensemble = EnsembleMPNN([member()]).cuda()
+    checkpoint = MemberCheckpoint(tmp_path)
+
+    run_epochs(checkpoint, ensemble, [[1.0]])
+
+    state_dict = torch.load(checkpoint.best_model_paths[0], weights_only=False)["state_dict"]
+    assert all(t.device.type == "cpu" for t in state_dict.values())
+    assert next(ensemble.parameters()).is_cuda

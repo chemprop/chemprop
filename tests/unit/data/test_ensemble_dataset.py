@@ -53,6 +53,7 @@ def test_normalize_targets_fits_one_scaler_per_member(ens, dataset, raw):
         ([[0], [10]], "out of range"),
         ([[0, 0]], "repeated"),
         ([list(range(10))], "no training"),
+        ([[0, 1], []], "no validation"),
     ],
 )
 def test_invalid_input(dataset, val_indices, error):
@@ -103,8 +104,8 @@ def test_unlabeled_loader_is_cycled_across_epochs():
     assert [len(batch[3][0]) for batch, _, _ in loader] == [4, 4, 4]
 
 
-def test_val_dataloaders_keep_the_given_order():
-    val_indices = [[5, 0, 3, 1, 4], [6], [7, 8]]
+def test_val_dataloaders_keep_the_given_order(caplog):
+    val_indices = [[5, 0, 3, 1, 4], [6, 9], [7, 8]]
     ens = EnsembleDataset(make_dataset(np.arange(11.0)[:, None]), val_indices)
     loaders = ens.val_dataloaders(batch_size=1)
     assert len(loaders) == 3
@@ -117,3 +118,6 @@ def test_val_dataloaders_keep_the_given_order():
         3.0,
         1.0,
     ]  # the batch of one is dropped
+    assert "Dropping last batch of size 1" in caplog.text
+    with pytest.raises(ValueError, match="member 1"):  # left without validation data
+        EnsembleDataset(ens.dataset, [[0, 1], [2]]).val_dataloaders()

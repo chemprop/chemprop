@@ -1,3 +1,4 @@
+import logging
 from typing import Iterator, Sequence
 
 from lightning.pytorch.utilities.combined_loader import CombinedLoader
@@ -7,6 +8,8 @@ from torch.utils.data import DataLoader, Dataset
 
 from chemprop.data.collate import collate_batch
 from chemprop.data.datasets import Datum, MoleculeDataset, ReactionDataset
+
+logger = logging.getLogger(__name__)
 
 _SUPPORTED_DATASETS = (MoleculeDataset, ReactionDataset)
 
@@ -85,6 +88,8 @@ class EnsembleDataset:
             train_idxs = np.setdiff1d(np.arange(len(dataset)), val_idxs)
             if len(train_idxs) == 0:
                 raise ValueError(f"Member {k} has no training data!")
+            if len(val_idxs) == 0:
+                raise ValueError(f"Member {k} has no validation data!")
             self._val_idxs.append(val_idxs)
             self._train_idxs.append(train_idxs)
 
@@ -197,6 +202,9 @@ class EnsembleDataset:
         list[DataLoader]
             the dataloader of each member, in member order
         """
+        if any(len(idxs) == 1 for idxs in self._val_idxs) and batch_size > 1:
+            k = next(k for k, idxs in enumerate(self._val_idxs) if len(idxs) == 1)
+            raise ValueError(f"The single validation datum of member {k} would be dropped!")
         return [
             _dataloader(
                 self.val(k), batch_size, num_workers, False, len(self.val(k)) % batch_size == 1
@@ -208,6 +216,11 @@ class EnsembleDataset:
 def _dataloader(
     dataset: Dataset, batch_size: int, num_workers: int, shuffle: bool, drop_last: bool
 ) -> DataLoader:
+    if drop_last:
+        logger.warning(
+            f"Dropping last batch of size 1 to avoid issues with batch normalization "
+            f"(dataset size = {len(dataset)}, batch_size = {batch_size})"
+        )
     return DataLoader(
         dataset,
         batch_size,

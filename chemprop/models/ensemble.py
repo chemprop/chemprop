@@ -1,3 +1,4 @@
+import io
 import logging
 from os import PathLike
 from pathlib import Path
@@ -44,7 +45,9 @@ class EnsembleMPNN(pl.LightningModule):
     :meth:`~chemprop.data.EnsembleDataset.val_dataloaders`. The validation loss of member ``k`` is
     logged as ``val_loss_k`` and their mean as ``val_loss``. Use a
     :class:`~chemprop.models.MemberCheckpoint` to keep each member as it was at the epoch of its
-    own lowest validation loss.
+    own lowest validation loss. After training, the ensemble itself holds the weights of the last
+    epoch: to predict with the best members, load them from
+    :attr:`~chemprop.models.MemberCheckpoint.best_model_paths` with :meth:`MPNN.load_from_file`.
 
     Parameters
     ----------
@@ -226,6 +229,8 @@ class EnsembleMPNN(pl.LightningModule):
             member.on_validation_model_eval()
 
     def validation_step(self, batch: TrainingBatch, batch_idx: int = 0, dataloader_idx: int = 0):
+        if dataloader_idx >= len(self.members):
+            raise ValueError("Each member needs its own validation dataloader with data!")
         member = self.members[dataloader_idx]
         bmg, V_d, X_d, targets, weights, lt_mask, gt_mask = batch
 
@@ -361,9 +366,18 @@ class MemberCheckpoint(pl.Callback):
             if loss < self.best_losses[k]:
                 self.best_epochs[k], self.best_losses[k] = epoch, loss
                 self.best_model_paths[k].parent.mkdir(parents=True, exist_ok=True)
-                save_model(self.best_model_paths[k], member, self.output_columns)
+                _save_on_cpu(self.best_model_paths[k], member, self.output_columns)
             elif self.patience is not None and epoch - self.best_epochs[k] >= self.patience:
                 self._frozen[k] = True
 
         if all(self._frozen):
             trainer.should_stop = True
+
+
+def _save_on_cpu(path: Path, member: MPNN, output_columns: list[str] | None) -> None:
+    """Save ``member`` with :func:`~chemprop.models.save_model`, with all tensors on the CPU, as
+    ``chemprop train`` saves its models"""
+    buffer = io.BytesIO()
+    save_model(buffer, member, output_columns)
+    buffer.seek(0)
+    torch.save(torch.load(buffer, map_location="cpu", weights_only=False), path)
