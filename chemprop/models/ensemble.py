@@ -1,8 +1,10 @@
+import logging
 from os import PathLike
 from pathlib import Path
 from typing import Iterable, Sequence
 
 from lightning import pytorch as pl
+from lightning.pytorch.trainer.states import TrainerFn
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
@@ -16,6 +18,8 @@ from chemprop.nn.predictors import (
     RegressionFFN,
 )
 from chemprop.nn.transforms import UnscaleTransform
+
+logger = logging.getLogger(__name__)
 
 _SUPPORTED_PREDICTORS = (RegressionFFN, BinaryClassificationFFN, MulticlassClassificationFFN)
 
@@ -268,7 +272,9 @@ class MemberCheckpoint(pl.Callback):
     an ensemble of separately trained models, and ``chemprop predict --model-paths dirpath`` gives
     the predictions of the ensemble. With ``patience``, a member whose validation loss has not
     improved for ``patience`` epochs is not saved again, and training stops when this is the case
-    for every member.
+    for every member. Validation outside of :meth:`~lightning.pytorch.Trainer.fit` saves nothing.
+    The state of the callback is saved in Lightning checkpoints, so training can be resumed, but a
+    new training raises an error if ``dirpath`` already holds members.
 
     Parameters
     ----------
@@ -304,6 +310,35 @@ class MemberCheckpoint(pl.Callback):
         self.best_model_paths: list[Path] = []
         self._frozen: list[bool] = []
 
+    def setup(self, trainer: pl.Trainer, pl_module: EnsembleMPNN, stage: str) -> None:
+        if stage == "fit":  # before a resumed training restores the state
+            self._setup(len(pl_module.members))
+
+    def on_fit_start(self, trainer: pl.Trainer, pl_module: EnsembleMPNN) -> None:
+        if all(epoch < 0 for epoch in self.best_epochs) and any(
+            self.dirpath.glob("model_*/best.pt")
+        ):
+            raise FileExistsError(f"'{self.dirpath}' already holds the members of an ensemble!")
+
+    def on_fit_end(self, trainer: pl.Trainer, pl_module: EnsembleMPNN) -> None:
+        for k, epoch in enumerate(self.best_epochs):
+            if epoch < 0:
+                logger.warning(
+                    f"Member {k} never improved on its validation loss and was not saved!"
+                )
+
+    def state_dict(self) -> dict:
+        return {
+            "best_epochs": self.best_epochs,
+            "best_losses": self.best_losses,
+            "frozen": self._frozen,
+        }
+
+    def load_state_dict(self, state_dict: dict) -> None:
+        self.best_epochs = list(state_dict["best_epochs"])
+        self.best_losses = list(state_dict["best_losses"])
+        self._frozen = list(state_dict["frozen"])
+
     def _setup(self, n_members: int) -> None:
         self.best_epochs = [-1] * n_members
         self.best_losses = [float("inf")] * n_members
@@ -313,7 +348,7 @@ class MemberCheckpoint(pl.Callback):
     # `EnsembleMPNN` logs the validation losses in its `on_validation_epoch_end`, which Lightning
     # calls after that of the callbacks, so they are read here
     def on_validation_end(self, trainer: pl.Trainer, pl_module: EnsembleMPNN) -> None:
-        if trainer.sanity_checking:
+        if trainer.sanity_checking or trainer.state.fn != TrainerFn.FITTING:
             return
         if len(self.best_epochs) != len(pl_module.members):
             self._setup(len(pl_module.members))

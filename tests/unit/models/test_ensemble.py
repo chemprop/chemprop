@@ -1,4 +1,5 @@
 from lightning import pytorch as pl
+from lightning.pytorch.trainer.states import TrainerFn, TrainerState
 import numpy as np
 import pytest
 import torch
@@ -162,6 +163,7 @@ def test_invalid_members(predictors, error):
 class StubTrainer:
     def __init__(self):
         self.sanity_checking = False
+        self.state = TrainerState(fn=TrainerFn.FITTING)
         self.should_stop = False
         self.current_epoch = 0
         self.callback_metrics = {}
@@ -211,3 +213,37 @@ def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_
     trainer.callback_metrics = {"val_loss_0": torch.tensor(0.1), "val_loss_1": torch.tensor(0.5)}
     checkpoint.on_validation_end(trainer, ensemble)
     assert checkpoint.best_epochs == [0, 2] and trainer.should_stop
+
+
+def fit_with_checkpoint(dirpath, max_epochs, ckpt_path=None):
+    data = EnsembleDataset(dataset(np.arange(11.0)[:, None]), [[0, 1], [2, 3]])
+    checkpoint = MemberCheckpoint(dirpath)
+    trainer = pl.Trainer(
+        max_epochs=max_epochs,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+        accelerator="cpu",
+        callbacks=[checkpoint],
+    )
+    ensemble = EnsembleMPNN([member(), member()])
+    trainer.fit(ensemble, data.train_dataloader(4), data.val_dataloaders(), ckpt_path=ckpt_path)
+    return trainer, ensemble, data, checkpoint
+
+
+def test_checkpoint_acts_only_while_fitting_and_survives_a_resume(tmp_path):
+    trainer, ensemble, data, checkpoint = fit_with_checkpoint(tmp_path / "members", 2)
+    trainer.save_checkpoint(tmp_path / "last.ckpt")
+    best = list(checkpoint.best_losses)
+
+    checkpoint.best_losses = [float("inf")] * 2  # any loss would be an improvement while fitting
+    trainer.validate(ensemble, data.val_dataloaders(), verbose=False)
+    assert checkpoint.best_losses == [float("inf")] * 2
+
+    # resuming at the last epoch trains no further: the state comes from the checkpoint
+    _, _, _, resumed = fit_with_checkpoint(tmp_path / "members", 2, tmp_path / "last.ckpt")
+    assert resumed.best_losses == best
+
+    with pytest.raises(FileExistsError):  # a new fit must not mix its members with those of another
+        fit_with_checkpoint(tmp_path / "members", 2)

@@ -150,7 +150,7 @@ class EnsembleDataset:
         largest training set of a member, so the members with less training data start a new pass
         before the epoch ends. The unlabeled data are cycled: a pass over them continues into the
         next epoch. As in :func:`~chemprop.data.build_dataloader`, a final batch of a single datum
-        is dropped, except for unlabeled data.
+        is dropped.
 
         Parameters
         ----------
@@ -173,9 +173,9 @@ class EnsembleDataset:
             for k in range(self.n_members)
         ]
         if self.unlabeled is not None:
-            unlabeled = _dataloader(
-                self.unlabeled, unlabeled_batch_size or batch_size, num_workers, True, False
-            )
+            u_batch_size = unlabeled_batch_size or batch_size
+            drop_last = len(self.unlabeled) % u_batch_size == 1
+            unlabeled = _dataloader(self.unlabeled, u_batch_size, num_workers, True, drop_last)
             loaders.append(_CycledLoader(unlabeled, max(len(loader) for loader in loaders)))
 
         return CombinedLoader(loaders, mode="max_size_cycle")

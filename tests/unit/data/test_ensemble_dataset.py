@@ -98,6 +98,9 @@ def test_unlabeled_loader_is_cycled_across_epochs():
     # more unlabeled batches than steps: the epoch keeps its 3 steps
     loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(6)).train_dataloader(3, 1)
     assert len(list(loader)) == 3
+    # a final unlabeled batch of one is dropped (batch normalization needs two)
+    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(5)).train_dataloader(3, 4)
+    assert [len(batch[3][0]) for batch, _, _ in loader] == [4, 4, 4]
 
 
 def test_val_dataloaders_keep_the_given_order():
