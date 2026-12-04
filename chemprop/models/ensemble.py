@@ -1,3 +1,5 @@
+from os import PathLike
+from pathlib import Path
 from typing import Iterable, Sequence
 
 from lightning import pytorch as pl
@@ -7,6 +9,7 @@ from torch.nn import functional as F
 
 from chemprop.data import BatchMolGraph, TrainingBatch
 from chemprop.models.model import MPNN
+from chemprop.models.utils import save_model
 from chemprop.nn.predictors import (
     BinaryClassificationFFN,
     MulticlassClassificationFFN,
@@ -255,3 +258,77 @@ def _scale_of(member: MPNN) -> tuple[Tensor | float, Tensor | float]:
     if isinstance(transform, UnscaleTransform):
         return transform.mean, transform.scale
     return 0.0, 1.0
+
+
+class MemberCheckpoint(pl.Callback):
+    """Save each member of an :class:`EnsembleMPNN` at the epoch of its own lowest validation loss.
+
+    Member ``k`` is saved with :func:`~chemprop.models.save_model` to ``dirpath/model_k/best.pt``
+    whenever its validation loss ``val_loss_k`` reaches a new minimum, so the files are those of
+    an ensemble of separately trained models, and ``chemprop predict --model-paths dirpath`` gives
+    the predictions of the ensemble. With ``patience``, a member whose validation loss has not
+    improved for ``patience`` epochs is not saved again, and training stops when this is the case
+    for every member.
+
+    Parameters
+    ----------
+    dirpath : PathLike
+        the directory to save the members in
+    patience : int | None, default=None
+        the number of epochs without improvement after which a member is no longer saved. If
+        ``None``, every member is saved at its best epoch over the whole training.
+    output_columns : list[str] | None, default=None
+        the names of the targets, saved with each member
+
+    Attributes
+    ----------
+    best_epochs : list[int]
+        the epoch at which each member was saved, or -1 if it was never saved
+    best_losses : list[float]
+        the validation loss of each member at that epoch
+    best_model_paths : list[Path]
+        the file of each member
+    """
+
+    def __init__(
+        self,
+        dirpath: PathLike,
+        patience: int | None = None,
+        output_columns: list[str] | None = None,
+    ):
+        self.dirpath = Path(dirpath)
+        self.patience = patience
+        self.output_columns = output_columns
+        self.best_epochs: list[int] = []
+        self.best_losses: list[float] = []
+        self.best_model_paths: list[Path] = []
+        self._frozen: list[bool] = []
+
+    def _setup(self, n_members: int) -> None:
+        self.best_epochs = [-1] * n_members
+        self.best_losses = [float("inf")] * n_members
+        self.best_model_paths = [self.dirpath / f"model_{k}" / "best.pt" for k in range(n_members)]
+        self._frozen = [False] * n_members
+
+    # `EnsembleMPNN` logs the validation losses in its `on_validation_epoch_end`, which Lightning
+    # calls after that of the callbacks, so they are read here
+    def on_validation_end(self, trainer: pl.Trainer, pl_module: EnsembleMPNN) -> None:
+        if trainer.sanity_checking:
+            return
+        if len(self.best_epochs) != len(pl_module.members):
+            self._setup(len(pl_module.members))
+
+        epoch = trainer.current_epoch
+        for k, member in enumerate(pl_module.members):
+            if self._frozen[k]:
+                continue
+            loss = float(trainer.callback_metrics[f"val_loss_{k}"])
+            if loss < self.best_losses[k]:
+                self.best_epochs[k], self.best_losses[k] = epoch, loss
+                self.best_model_paths[k].parent.mkdir(parents=True, exist_ok=True)
+                save_model(self.best_model_paths[k], member, self.output_columns)
+            elif self.patience is not None and epoch - self.best_epochs[k] >= self.patience:
+                self._frozen[k] = True
+
+        if all(self._frozen):
+            trainer.should_stop = True

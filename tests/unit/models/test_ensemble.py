@@ -6,7 +6,7 @@ from torch.utils.data import DataLoader
 
 from chemprop import nn
 from chemprop.data import EnsembleDataset, MoleculeDatapoint, MoleculeDataset, collate_batch
-from chemprop.models import MPNN, EnsembleMPNN
+from chemprop.models import MPNN, EnsembleMPNN, MemberCheckpoint
 
 SMIS = ["C", "CC", "CCC", "CCCC", "CO", "CCO", "CCCO", "CN", "CCN", "CCCN", "CCl"]
 
@@ -117,7 +117,9 @@ def test_validation_scores_member_k_on_loader_k():
 
     ensemble.on_validation_model_eval()
     for k, (m, loader) in enumerate(zip(ensemble.members, loaders)):
-        expected = m.training_step(next(iter(loader)), 0).item()  # in eval mode, the same arithmetic as the metric
+        expected = m.training_step(
+            next(iter(loader)), 0
+        ).item()  # in eval mode, the same arithmetic as the metric
         assert metrics[f"val_loss_{k}"] == pytest.approx(expected, rel=1e-5)
     assert metrics["val_loss"] == pytest.approx((metrics["val_loss_0"] + metrics["val_loss_1"]) / 2)
 
@@ -144,3 +146,65 @@ def test_validation_scores_member_k_on_loader_k():
 def test_invalid_members(predictors, error):
     with pytest.raises(ValueError, match=error):
         EnsembleMPNN([member(p) for p in predictors])
+
+
+class StubTrainer:
+    def __init__(self):
+        self.sanity_checking = False
+        self.should_stop = False
+        self.current_epoch = 0
+        self.callback_metrics = {}
+
+
+def run_epochs(checkpoint, ensemble, losses, trainer=None):
+    """Feed one validation loss per member and epoch, changing the weights between epochs"""
+    trainer = trainer or StubTrainer()
+    for epoch, epoch_losses in enumerate(losses):
+        with torch.no_grad():
+            for member in ensemble.members:
+                member.predictor.ffn[-1][-1].bias.fill_(epoch)
+        trainer.current_epoch = epoch
+        trainer.callback_metrics = {
+            f"val_loss_{k}": torch.tensor(v) for k, v in enumerate(epoch_losses)
+        }
+        checkpoint.on_validation_end(trainer, ensemble)
+    return trainer
+
+
+def test_each_member_is_saved_at_its_own_best_epoch(tmp_path):
+    ensemble = EnsembleMPNN([member(), member()])
+    checkpoint = MemberCheckpoint(tmp_path)
+
+    run_epochs(checkpoint, ensemble, [[3.0, 3.0], [2.0, 4.0], [5.0, 1.0]])
+
+    assert checkpoint.best_epochs == [1, 2]
+    assert checkpoint.best_model_paths == [tmp_path / f"model_{k}" / "best.pt" for k in range(2)]
+    saved = MPNN.load_from_file(checkpoint.best_model_paths[0])
+    assert saved.predictor.ffn[-1][-1].bias.item() == 1.0
+
+
+def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_path):
+    ensemble = EnsembleMPNN([member(), member()])
+    checkpoint = MemberCheckpoint(tmp_path, patience=1)
+
+    trainer = run_epochs(checkpoint, ensemble, [[1.0, 1.0], [2.0, 0.5], [0.5, 0.4]])
+
+    assert checkpoint.best_epochs == [0, 2] and not trainer.should_stop
+    trainer.sanity_checking = True
+    run_epochs(checkpoint, ensemble, [[0.1, 0.1]], trainer)
+    assert checkpoint.best_epochs == [0, 2]
+    trainer.sanity_checking = False
+    trainer.current_epoch = 3
+    trainer.callback_metrics = {"val_loss_0": torch.tensor(0.1), "val_loss_1": torch.tensor(0.5)}
+    checkpoint.on_validation_end(trainer, ensemble)
+    assert checkpoint.best_epochs == [0, 2] and trainer.should_stop
+
+
+def test_nan_loss_is_never_an_improvement(tmp_path):
+    ensemble = EnsembleMPNN([member(), member()])
+    checkpoint = MemberCheckpoint(tmp_path)
+
+    run_epochs(checkpoint, ensemble, [[float("nan"), 1.0]])
+
+    assert checkpoint.best_epochs == [-1, 0]
+    assert not checkpoint.best_model_paths[0].exists()
