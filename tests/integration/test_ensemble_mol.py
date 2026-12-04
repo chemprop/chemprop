@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from chemprop import nn
-from chemprop.callbacks import MemberCheckpoint
+from chemprop.callbacks import EnsembleMemberCheckpoint
 from chemprop.data import EnsembleDataset, MoleculeDatapoint, MoleculeDataset, collate_batch
 from chemprop.models import MPNN, EnsembleMPNN
 
@@ -23,7 +23,7 @@ def split(smis, Y):
 
 
 def train(data, members, dirpath):
-    checkpoint = MemberCheckpoint(dirpath, patience=5)
+    checkpoint = EnsembleMemberCheckpoint(dirpath, patience=5)
     trainer = pl.Trainer(
         logger=False,
         enable_checkpointing=False,

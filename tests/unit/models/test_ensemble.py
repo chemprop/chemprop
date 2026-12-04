@@ -6,7 +6,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from chemprop import nn
-from chemprop.callbacks import MemberCheckpoint
+from chemprop.callbacks import EnsembleMemberCheckpoint
 from chemprop.conf import LIGHTNING_26_COMPAT_ARGS
 from chemprop.data import EnsembleDataset, MoleculeDatapoint, MoleculeDataset, collate_batch
 from chemprop.models import MPNN, EnsembleMPNN
@@ -221,7 +221,7 @@ def run_epochs(checkpoint, ensemble, losses, trainer=None, start=0, monitor="val
 
 def test_each_member_is_saved_at_its_own_best_epoch(tmp_path):
     ensemble = EnsembleMPNN([member(), member(), member()])
-    checkpoint = MemberCheckpoint(tmp_path)
+    checkpoint = EnsembleMemberCheckpoint(tmp_path)
     nan = float("nan")  # never an improvement
 
     run_epochs(checkpoint, ensemble, [[3.0, 3.0, nan], [2.0, 4.0, nan], [5.0, 1.0, nan]])
@@ -235,7 +235,7 @@ def test_each_member_is_saved_at_its_own_best_epoch(tmp_path):
 
 def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_path):
     ensemble = EnsembleMPNN([member(), member()])
-    checkpoint = MemberCheckpoint(tmp_path, patience=1)
+    checkpoint = EnsembleMemberCheckpoint(tmp_path, patience=1)
 
     trainer = run_epochs(checkpoint, ensemble, [[1.0, 1.0], [2.0, 0.5], [0.5, 0.4]])
 
@@ -250,18 +250,18 @@ def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_
 
 def test_checkpoint_monitors_a_metric_in_a_mode_with_a_min_delta(tmp_path):
     ensemble = EnsembleMPNN([member(), member()])
-    checkpoint = MemberCheckpoint(tmp_path, monitor="val/r2", mode="max", min_delta=0.5)
+    checkpoint = EnsembleMemberCheckpoint(tmp_path, monitor="val/r2", mode="max", min_delta=0.5)
 
     run_epochs(checkpoint, ensemble, [[1.0, 1.0], [1.2, 3.0], [1.1, 2.0]], monitor="val/r2")
 
     assert checkpoint.best_epochs == [0, 1] and checkpoint.best_scores == [1.0, 3.0]
     with pytest.raises(ValueError):
-        MemberCheckpoint(tmp_path, mode="lowest")
+        EnsembleMemberCheckpoint(tmp_path, mode="lowest")
 
 
 def fit_with_checkpoint(dirpath, max_epochs, ckpt_path=None):
     data = EnsembleDataset(dataset(np.arange(11.0)[:, None]), [[0, 1], [2, 3]])
-    checkpoint, ensemble = MemberCheckpoint(dirpath), EnsembleMPNN([member(), member()])
+    checkpoint, ensemble = EnsembleMemberCheckpoint(dirpath), EnsembleMPNN([member(), member()])
     trainer = fit(ensemble, data, [checkpoint], max_epochs, ckpt_path)
     return trainer, ensemble, data, checkpoint
 
@@ -286,7 +286,7 @@ def test_checkpoint_acts_only_while_fitting_and_survives_a_resume(tmp_path):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_members_are_saved_on_the_cpu(tmp_path):
     ensemble = EnsembleMPNN([member()]).cuda()
-    checkpoint = MemberCheckpoint(tmp_path)
+    checkpoint = EnsembleMemberCheckpoint(tmp_path)
 
     run_epochs(checkpoint, ensemble, [[1.0]])
 

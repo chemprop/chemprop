@@ -44,9 +44,9 @@ class EnsembleMPNN(pl.LightningModule):
     are instead those of the first member, calculated on the predictions of the ensemble in the
     units of the targets, so they are not comparable with the validation metrics.
 
-    A :class:`~chemprop.callbacks.MemberCheckpoint` keeps each member as it was at the epoch of its
-    own best validation score, by default its lowest validation loss, while the ensemble itself
-    ends training with the weights of the last epoch.
+    An :class:`~chemprop.callbacks.EnsembleMemberCheckpoint` keeps each member as it was at the
+    epoch of its own best validation score, by default its lowest validation loss, while the
+    ensemble itself ends training with the weights of the last epoch.
 
     Parameters
     ----------
@@ -89,7 +89,7 @@ class EnsembleMPNN(pl.LightningModule):
         scalers = data.normalize_targets()
         members = ...  # MPNNs, member k with `UnscaleTransform.from_standard_scaler(scalers[k])`
 
-        checkpointing = MemberCheckpoint("ensemble", patience=5)
+        checkpointing = EnsembleMemberCheckpoint("ensemble", patience=5)
         trainer = pl.Trainer(callbacks=[checkpointing], enable_checkpointing=False)
         ensemble = EnsembleMPNN(members, agreement_weight=1.0)
         trainer.fit(ensemble, data.train_dataloader(32), data.val_dataloaders())

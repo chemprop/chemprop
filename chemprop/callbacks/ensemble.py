@@ -12,7 +12,7 @@ from chemprop.models import MPNN, EnsembleMPNN, save_model
 logger = logging.getLogger(__name__)
 
 
-class MemberCheckpoint(Callback):
+class EnsembleMemberCheckpoint(Callback):
     """Save each member of an :class:`~chemprop.models.EnsembleMPNN` at the epoch of its own best
     validation score, by default its lowest validation loss.
 

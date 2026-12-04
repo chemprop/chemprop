@@ -4,7 +4,7 @@ from chemprop.utils.registry import ClassRegistry
 
 CallbackRegistry = ClassRegistry[Callback]()
 
-from .ensemble import MemberCheckpoint  # noqa: E402 # avoid circular import
+from .ensemble import EnsembleMemberCheckpoint  # noqa: E402 # avoid circular import
 from .interpret import MyersonExplainerCallback  # noqa: E402 # avoid circular import
 
-__all__ = ["CallbackRegistry", "MemberCheckpoint", "MyersonExplainerCallback"]
+__all__ = ["CallbackRegistry", "EnsembleMemberCheckpoint", "MyersonExplainerCallback"]
