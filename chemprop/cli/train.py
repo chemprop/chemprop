@@ -320,13 +320,12 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
         default=3,
         help="Number of classes when running multiclass classification",
     )
-    # TODO: Add in v2.1
-    # extra_mpnn_args.add_argument(
-    #     "--spectral-activation",
-    #     default="exp",
-    #     choices=["softplus", "exp"],
-    #     help="Indicates which function to use in task_type spectra training to constrain outputs to be positive.",
-    # )
+    extra_mpnn_args.add_argument(
+        "--spectral-activation",
+        default="exp",
+        choices=["softplus", "exp"],
+        help="Output activation for spectral predictions, which are normalized to sum to one",
+    )
 
     atom_ffn_args = parser.add_argument_group("Atom FFN args")
     atom_ffn_args.add_argument(
@@ -503,7 +502,7 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
     train_args.add_argument(
         "--show-individual-scores",
         action="store_true",
-        help="Show all scores for individual targets, not just average, at the end.",
+        help="Show all scores for individual targets, not just average, at the end (except for spectral metrics).",
     )
     train_args.add_argument(
         "--task-weights",
@@ -795,6 +794,16 @@ def validate_train_args(args):
     if args.class_balance and args.task_type != "classification":
         raise ArgumentError(
             argument=None, message="Class balance is only applicable for classification tasks."
+        )
+
+    if args.task_type == "spectral" and any(
+        cols is not None
+        for cols in [args.mol_target_columns, args.atom_target_columns, args.bond_target_columns]
+    ):
+        raise ArgumentError(
+            argument=None,
+            message="Spectral tasks do not support `--mol-target-columns`, `--atom-target-columns` "
+            "or `--bond-target-columns`.",
         )
 
     valid_tracking_metrics = (
@@ -1454,6 +1463,14 @@ def build_datasets(args, train_data, val_data, test_data):
                 else:
                     output = label + " set is empty."
                 logger.info("\n" + output)
+    else:
+        for dataset, label in zip(
+            [train_dset, val_dset, test_dset], ["Training", "Validation", "Test"]
+        ):
+            if isinstance(dataset, MulticomponentDataset):
+                dataset = dataset.datasets[0]
+            if dataset is not None and (dataset.Y < 0).any():
+                raise ValueError(f"{label} data contains negative spectral targets.")
 
     return train_dset, val_dset, test_dset
 
@@ -1641,7 +1658,7 @@ def build_model(
         task_weights=args.task_weights,
         n_classes=args.multiclass_num_classes,
         output_transform=output_transform,
-        # spectral_activation=args.spectral_activation, TODO: Add in v2.1
+        spectral_activation=args.spectral_activation,
     )
 
     if args.loss_function is None:
@@ -2069,6 +2086,11 @@ def evaluate_and_save_predictions(preds, test_loader, metrics, model_output_dir,
     individual_scores = dict()
     for metric in metrics:
         individual_scores[metric.alias] = []
+        if not getattr(metric, "supports_individual_scores", True):
+            individual_scores[metric.alias].append(
+                metric(torch.from_numpy(preds), torch.from_numpy(targets), mask, weights)
+            )
+            continue
         for i, col in enumerate(args.target_columns):
             if "multiclass" in args.task_type:
                 preds_slice = torch.from_numpy(preds[:, i : i + 1, :])
@@ -2094,6 +2116,8 @@ def evaluate_and_save_predictions(preds, test_loader, metrics, model_output_dir,
     if args.show_individual_scores:
         logger.info("Entire Test Set individual results:")
         for metric in metrics:
+            if not getattr(metric, "supports_individual_scores", True):
+                continue
             for i, col in enumerate(args.target_columns):
                 logger.info(f"test/{col}/{metric.alias}: {individual_scores[metric.alias][i]}")
 

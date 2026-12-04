@@ -17,6 +17,7 @@ from .message_passing import (
     MulticomponentMessagePassing,
 )
 from .metrics import (
+    JSD,
     MAE,
     MSE,
     RMSE,
@@ -107,6 +108,7 @@ __all__ = [
     "BinaryF1Score",
     "MulticlassDirichletLoss",
     "SID",
+    "JSD",
     "Wasserstein",
     "QuantileLoss",
     "MessagePassing",

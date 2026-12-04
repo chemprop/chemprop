@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from chemprop.nn.metrics import (
+    JSD,
     SID,
     BCELoss,
     BinaryMCCLoss,
@@ -403,104 +404,97 @@ def test_MulticlassMCC(
     torch.testing.assert_close(loss, expected_loss)
 
 
+SPECTRA = [
+    # preds, targets, mask, weights: no missing bins
+    (
+        torch.tensor([[0.8, 0.2], [0.3, 0.7]]),
+        torch.tensor([[0.9, 0.1], [0.4, 0.6]]),
+        torch.ones([2, 2], dtype=torch.bool),
+        torch.ones([2]),
+    ),
+    # an interior missing bin, unnormalized and zero target intensities, and sample weights
+    (
+        torch.tensor([[0.1, 0.3, 0.5, 0.1], [0.2, 0.4, 0.2, 0.2]]),
+        torch.tensor([[1.0, 2.0, 0.0, 3.0], [0.5, 0.0, 0.5, 1.0]]),
+        torch.tensor([[1, 0, 1, 1], [1, 1, 1, 1]], dtype=torch.bool),
+        torch.tensor([2.0, 1.0]),
+    ),
+]
+
+
 @pytest.mark.parametrize(
-    "preds,targets,mask,weights,task_weights,lt_mask,gt_mask,threshold,expected_loss",
+    "spectra,threshold,expected_loss",
     [
-        (
-            torch.tensor([[0.8, 0.2], [0.3, 0.7]]),
-            torch.tensor([[0.9, 0.1], [0.4, 0.6]]),
-            torch.ones([2, 2], dtype=torch.bool),
-            torch.ones([1]),
-            torch.ones([2]),
-            torch.ones([2], dtype=torch.bool),
-            torch.ones([2], dtype=torch.bool),
-            None,
-            torch.tensor(0.031319, dtype=torch.float),
-        ),
-        (
-            torch.tensor([[0.6, 0.4], [0.2, 0.8]]),
-            torch.tensor([[0.7, 0.3], [0.3, 0.7]]),
-            torch.tensor([[1, 1], [1, 0]], dtype=torch.bool),
-            torch.ones([1]),
-            torch.ones([2]),
-            torch.ones([2], dtype=torch.bool),
-            torch.ones([2], dtype=torch.bool),
-            None,
-            torch.tensor(0.295655, dtype=torch.float),
-        ),
-        (
-            torch.tensor([[0.6, 0.4], [0.2, 0.8]]),
-            torch.tensor([[0.7, 0.3], [0.3, 0.7]]),
-            torch.tensor([[1, 1], [1, 1]], dtype=torch.bool),
-            torch.ones([1]),
-            torch.ones([2]),
-            torch.ones([2], dtype=torch.bool),
-            torch.ones([2], dtype=torch.bool),
-            0.5,
-            torch.tensor(0.033673, dtype=torch.float),
-        ),
+        (SPECTRA[0], None, torch.tensor(0.06263815)),
+        (SPECTRA[1], None, torch.tensor(17.63351)),
+        (SPECTRA[1], 0.15, torch.tensor(15.66642)),
     ],
 )
-def test_SID(
-    preds, targets, mask, weights, task_weights, lt_mask, gt_mask, threshold, expected_loss
-):
+def test_SID(spectra, threshold, expected_loss):
     """
-    Test on the SID loss function. These values were not handchecked,
-    just checking function returns values with/without mask and threshold.
+    Test on the SID loss function. Expected values are sum((p - t) * (log(p + 1e-8) - log(t + 1e-8)))
+    for each spectrum normalized over its valid bins (predictions clamped at the threshold first),
+    weighted and averaged over spectra.
     """
-    sid_loss = SID(task_weights=task_weights, threshold=threshold)
-    loss = sid_loss(preds, targets, mask, weights, lt_mask, gt_mask)
+    preds, targets, mask, weights = spectra
+    loss = SID(threshold=threshold)(preds, targets, mask, weights)
     torch.testing.assert_close(loss, expected_loss)
 
 
 @pytest.mark.parametrize(
-    "preds,targets,mask,weights,task_weights,lt_mask,gt_mask,threshold,expected_loss",
+    "spectra,expected_loss",
+    [(SPECTRA[0], torch.tensor(0.007737522)), (SPECTRA[1], torch.tensor(0.4554207))],
+)
+def test_JSD(spectra, expected_loss):
+    """
+    Test on the JSD loss function. Expected values are scipy's jensenshannon(p, t) ** 2 for each
+    spectrum normalized over its valid bins, weighted and averaged over spectra.
+    """
+    preds, targets, mask, weights = spectra
+    loss = JSD()(preds, targets, mask, weights)
+    torch.testing.assert_close(loss, expected_loss)
+
+
+@pytest.mark.parametrize(
+    "spectra,threshold,expected_loss",
     [
-        (
-            torch.tensor([[0.1, 0.3, 0.5, 0.7], [0.2, 0.4, 0.6, 0.8]]),
-            torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]]),
-            torch.tensor([[1, 1, 1, 1], [1, 0, 1, 0]], dtype=torch.bool),
-            torch.ones([2, 1]),
-            torch.ones([1, 4]),
-            torch.zeros([2, 4], dtype=torch.bool),
-            torch.zeros([2, 4], dtype=torch.bool),
-            None,
-            torch.tensor(0.1125, dtype=torch.float),
-        ),
-        (
-            torch.tensor([[0.1, 0.3, 0.5, 0.7], [0.2, 0.4, 0.6, 0.8]]),
-            torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]]),
-            torch.ones([2, 4], dtype=torch.bool),
-            torch.ones([2, 1]),
-            torch.ones([1, 4]),
-            torch.zeros([2, 4], dtype=torch.bool),
-            torch.zeros([2, 4], dtype=torch.bool),
-            None,
-            torch.tensor(0.515625, dtype=torch.float),
-        ),
-        (
-            torch.tensor([[0.1, 0.3, 0.5, 0.7], [0.2, 0.4, 0.6, 0.8]]),
-            torch.tensor([[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8]]),
-            torch.ones([2, 4], dtype=torch.bool),
-            torch.ones([2, 1]),
-            torch.ones([1, 4]),
-            torch.zeros([2, 4], dtype=torch.bool),
-            torch.zeros([2, 4], dtype=torch.bool),
-            0.3,
-            torch.tensor(0.501984, dtype=torch.float),
-        ),
+        (SPECTRA[0], None, torch.tensor(0.1)),
+        (SPECTRA[1], None, torch.tensor(1.171429)),
+        (SPECTRA[1], 0.15, torch.tensor(1.0375)),
     ],
 )
-def test_Wasserstein(
-    preds, targets, mask, weights, task_weights, lt_mask, gt_mask, threshold, expected_loss
-):
+def test_Wasserstein(spectra, threshold, expected_loss):
     """
-    Test on the Wasserstein loss function. These values were not handchecked,
-    just checking function returns values with/without mask and threshold.
+    Test on the Wasserstein loss function. Expected values are scipy's wasserstein_distance over the
+    valid bins at their original positions, so mass moved across a missing bin is still counted.
     """
-    wasserstein_loss = Wasserstein(task_weights=task_weights, threshold=threshold)
-    loss = wasserstein_loss(preds, targets, mask, weights, lt_mask, gt_mask)
+    preds, targets, mask, weights = spectra
+    loss = Wasserstein(threshold=threshold)(preds, targets, mask, weights)
     torch.testing.assert_close(loss, expected_loss)
+
+
+@pytest.mark.parametrize("loss_fn", [SID, JSD, Wasserstein])
+def test_spectral_excluded_spectra(loss_fn):
+    """
+    Spectra with no valid bins, a single valid bin or no target intensity are excluded without
+    affecting the loss or making its gradients non-finite, including with zero intensities.
+    """
+    logits = torch.tensor(
+        [[-200.0, 0.5, 1.0, 0.0], [0.1, 0.2, 0.3, 0.4], [1.0, 2.0, 3.0, 4.0], [0.0, 1.0, 0.0, 1.0]],
+        requires_grad=True,
+    )
+    targets = torch.tensor(
+        [[0.2, 0.0, 0.5, 0.3], [0.1, 0.2, 0.3, 0.4], [0.1, 0.2, 0.3, 0.4], [0.0, 0.0, 0.0, 0.0]]
+    )
+    mask = torch.tensor([[1, 1, 1, 1], [0, 0, 0, 0], [1, 0, 0, 0], [1, 1, 1, 1]], dtype=torch.bool)
+    preds = logits.softmax(1)
+
+    loss = loss_fn()(preds, targets, mask)
+    loss.backward()
+
+    assert torch.isfinite(logits.grad).all()
+    torch.testing.assert_close(logits.grad[1:], torch.zeros_like(logits.grad[1:]))
+    torch.testing.assert_close(loss, loss_fn()(preds[:1], targets[:1], mask[:1]))
 
 
 @pytest.mark.parametrize(

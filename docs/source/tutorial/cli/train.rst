@@ -196,8 +196,8 @@ The loss function can be specified using the :code:`--loss-function <function>` 
 **Spectral**:
 
  * :code:`sid` Spectral information divergence (default)
- * :code:`earthmovers` Earth mover's distance (or first-order Wasserstein distance)
- * :code:`wasserstein` See above.
+ * :code:`jsd` Jensen-Shannon divergence
+ * :code:`wasserstein` Earth mover's distance (or first-order Wasserstein distance)
 
 Evaluation Metrics
 ------------------
@@ -231,6 +231,7 @@ The following evaluation metrics are supported during training:
 **Spectral**:
 
  * :code:`sid` Spectral information divergence (default)
+ * :code:`jsd` Jensen-Shannon divergence
  * :code:`wasserstein` Earth mover's distance (or first-order Wasserstein distance)
 
 
