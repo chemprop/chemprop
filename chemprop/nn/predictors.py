@@ -371,10 +371,10 @@ class SpectralFFN(_FFNPredictorBase):
         )
 
         match spectral_activation:
-            case "exp":
-                # exp followed by normalization, computed stably
+            case "exp" | None:
+                # numerically stable exp; renormalizing in forward() is redundant but harmless
                 spectral_activation = nn.Softmax(dim=1)
-            case "softplus" | None:
+            case "softplus":
                 spectral_activation = nn.Softplus()
             case _:
                 raise ValueError(
@@ -387,8 +387,6 @@ class SpectralFFN(_FFNPredictorBase):
     def forward(self, Z: Tensor) -> Tensor:
         Y = super().forward(Z)
         Y = self.spectral_activation(Y)
-        if isinstance(self.spectral_activation, nn.Softmax):
-            return Y  # softmax already normalizes
         return Y / Y.sum(1, keepdim=True)
 
     train_step = forward

@@ -151,7 +151,7 @@ class TestPredictorPerLayer:
         assert torch.allclose(out.sum(-1), torch.ones(2), atol=1e-5)
         assert pred.n_tasks == 5
 
-    @pytest.mark.parametrize("spectral_activation", ["exp", "softplus"])
+    @pytest.mark.parametrize("spectral_activation", ["exp", "softplus", None])
     def test_spectral_ffn_activations(self, spectral_activation):
         from chemprop.nn.predictors import SpectralFFN
 
@@ -162,7 +162,7 @@ class TestPredictorPerLayer:
             last.weight.zero_()
             last.bias.copy_(b)
 
-        if spectral_activation == "exp":
+        if spectral_activation in ("exp", None):
             expected = b.softmax(0)
         else:
             expected = torch.nn.functional.softplus(b)
