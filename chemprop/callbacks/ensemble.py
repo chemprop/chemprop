@@ -23,8 +23,8 @@ class EnsembleMemberCheckpoint(Callback):
     whose score has not improved for ``patience`` epochs is not saved again, and training stops
     when this is the case for every member. Validation outside of
     :meth:`~lightning.pytorch.Trainer.fit` saves nothing. The state of the callback is saved in
-    Lightning checkpoints, so training can be resumed, but a new training raises an error if
-    ``dirpath`` already holds members.
+    Lightning checkpoints, so training can be resumed. Members already in ``dirpath`` are
+    overwritten.
 
     Parameters
     ----------
@@ -84,12 +84,6 @@ class EnsembleMemberCheckpoint(Callback):
                 self.dirpath / f"model_{k}" / "best.pt" for k in range(n_members)
             ]
             self._frozen = [False] * n_members
-
-    def on_fit_start(self, trainer: Trainer, pl_module: EnsembleMPNN) -> None:
-        if all(epoch < 0 for epoch in self.best_epochs) and any(
-            self.dirpath.glob("model_*/best.pt")
-        ):
-            raise FileExistsError(f"'{self.dirpath}' already holds the members of an ensemble!")
 
     def on_fit_end(self, trainer: Trainer, pl_module: EnsembleMPNN) -> None:
         for k, epoch in enumerate(self.best_epochs):

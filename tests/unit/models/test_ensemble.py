@@ -279,9 +279,6 @@ def test_checkpoint_acts_only_while_fitting_and_survives_a_resume(tmp_path):
     _, _, _, resumed = fit_with_checkpoint(tmp_path / "members", 2, tmp_path / "last.ckpt")
     assert resumed.best_scores == best
 
-    with pytest.raises(FileExistsError):  # a new fit must not mix its members with those of another
-        fit_with_checkpoint(tmp_path / "members", 2)
-
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_members_are_saved_on_the_cpu(tmp_path):
