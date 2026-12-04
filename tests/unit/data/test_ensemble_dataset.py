@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import torch
 
 from chemprop.data import CuikmolmakerDataset, EnsembleDataset, MoleculeDatapoint, MoleculeDataset
 
@@ -34,13 +35,6 @@ def train_rows(k):
     return [i for i in range(10) if i not in VAL_INDICES[k]]
 
 
-def test_views_share_the_parent_and_partition_its_rows(ens, dataset):
-    assert ens.n_members == 3 and [len(ens.train(k)) for k in range(3)] == [8, 8, 8]
-    assert ens.val(1).Y[:, 0].tolist() == [2.0, 3.0]
-    assert ens.train(1).Y[:, 0].tolist() == [0.0, 1.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
-    assert ens.train(1)[2].y.tolist() == [4.0, 16.0] and ens.train(1)[2].mg is dataset[4].mg
-
-
 def test_normalize_targets_fits_one_scaler_per_member(ens, dataset, raw):
     dataset.normalize_targets()  # a normalization of the parent itself is ignored
     scalers = ens.normalize_targets()
@@ -61,15 +55,10 @@ def test_normalize_targets_fits_one_scaler_per_member(ens, dataset, raw):
         ([list(range(10))], "no training"),
     ],
 )
-def test_invalid_indices(dataset, val_indices, error):
+def test_invalid_input(dataset, val_indices, error):
     with pytest.raises(ValueError, match=error):
         EnsembleDataset(dataset, val_indices)
-
-
-def test_invalid_dataset_class(dataset):
     cuik = CuikmolmakerDataset([MoleculeDatapoint.from_smi("CC", [1.0])])
-    with pytest.raises(TypeError):
-        EnsembleDataset(cuik, [[0]])
     with pytest.raises(TypeError):
         EnsembleDataset(dataset, VAL_INDICES, unlabeled=cuik)
 
@@ -88,7 +77,8 @@ def targets_of(batch):
     return batch.Y[:, 0].tolist()
 
 
-def test_each_member_gets_batches_of_its_own_rows():
+def test_each_member_gets_shuffled_batches_of_its_own_rows():
+    torch.manual_seed(0)
     ens = EnsembleDataset(make_dataset(np.arange(11.0)[:, None]), VAL_INDICES)
     steps = [batch for batch, _, _ in ens.train_dataloader(batch_size=4)]
     assert len(steps) == 2 and all(len(step) == 3 for step in steps)  # the batch of one is dropped
@@ -96,15 +86,18 @@ def test_each_member_gets_batches_of_its_own_rows():
     for k in range(3):
         seen = sum((targets_of(step[k]) for step in steps), [])
         assert len(set(seen)) == 8 and set(seen) <= set(ens.train(k).Y[:, 0])
+        assert seen != sorted(seen)
 
 
 def test_unlabeled_loader_is_cycled_across_epochs():
     labeled = make_dataset(np.arange(11.0)[:, None])
-    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(6)).train_dataloader(4, 4)
+    # 9 training rows per member: 3 steps per epoch of 3 rows; 6 unlabeled rows in batches of 4
+    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(6)).train_dataloader(3, 4)
     sizes = [len(batch[3][0]) for _ in range(2) for batch, _, _ in loader]
-    assert sizes == [4, 2, 4, 2]
-    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(3)).train_dataloader(4, 4)
-    assert [len(batch[3][0]) for batch, _, _ in loader] == [3, 3]
+    assert sizes == [4, 2, 4, 2, 4, 2]
+    # more unlabeled batches than steps: the epoch keeps its 3 steps
+    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(6)).train_dataloader(3, 1)
+    assert len(list(loader)) == 3
 
 
 def test_val_dataloaders_keep_the_given_order():

@@ -26,10 +26,8 @@ def batch_of(Y, smis):
 
 
 def test_agreement_loss_regression_uses_each_members_scale_and_a_constant_target():
-    scaled = [nn.UnscaleTransform([1.0], [2.0]), nn.UnscaleTransform([0.0], [1.0])]
-    ensemble = EnsembleMPNN(
-        [member(nn.RegressionFFN(input_dim=16, output_transform=t)) for t in scaled]
-    )
+    scaled = nn.RegressionFFN(input_dim=16, output_transform=nn.UnscaleTransform([1.0], [2.0]))
+    ensemble = EnsembleMPNN([member(scaled), member()])  # the second member has no scaler
     preds = [torch.tensor([[0.5]], requires_grad=True), torch.tensor([[3.0]], requires_grad=True)]
 
     loss = ensemble.agreement_loss(preds)
@@ -41,19 +39,32 @@ def test_agreement_loss_regression_uses_each_members_scale_and_a_constant_target
 
 
 @pytest.mark.parametrize(
-    "predictor, shape",
+    "predictor, shape, to_probs, factor",
     [
-        (lambda: nn.RegressionFFN(input_dim=16, n_tasks=2), (4, 2)),
-        (lambda: nn.BinaryClassificationFFN(input_dim=16, n_tasks=2), (4, 2)),
-        (lambda: nn.MulticlassClassificationFFN(input_dim=16, n_classes=3), (4, 1, 3)),
+        (lambda: nn.RegressionFFN(input_dim=16, n_tasks=2), (4, 2), lambda x: x, 2),
+        (lambda: nn.BinaryClassificationFFN(input_dim=16, n_tasks=2), (4, 2), torch.sigmoid, 1),
+        (
+            lambda: nn.MulticlassClassificationFFN(input_dim=16, n_classes=3),
+            (4, 1, 3),
+            lambda x: x.softmax(-1),
+            1,
+        ),
     ],
 )
-def test_agreement_loss_is_zero_only_for_equal_predictions(predictor, shape):
+def test_agreement_loss_pulls_each_member_toward_the_constant_mean(
+    predictor, shape, to_probs, factor
+):
     ensemble = EnsembleMPNN([member(predictor()) for _ in range(3)])
     same = torch.randn(shape)
+    preds = [torch.randn(shape, requires_grad=True) for _ in range(3)]
+
+    ensemble.agreement_loss(preds).backward()
 
     assert ensemble.agreement_loss([same] * 3).item() == pytest.approx(0, abs=1e-6)
-    assert ensemble.agreement_loss([torch.randn(shape) for _ in range(3)]).item() > 0
+    probs = [to_probs(p.detach()) for p in preds]
+    mean = torch.stack(probs).mean(0)
+    for p, prob in zip(preds, probs):  # the gradient of the loss with the mean held constant
+        torch.testing.assert_close(p.grad, factor * (prob - mean) / (shape[0] * shape[1]))
 
 
 def test_training_step_gives_each_member_its_own_batch():
@@ -172,15 +183,17 @@ def run_epochs(checkpoint, ensemble, losses, trainer=None):
 
 
 def test_each_member_is_saved_at_its_own_best_epoch(tmp_path):
-    ensemble = EnsembleMPNN([member(), member()])
+    ensemble = EnsembleMPNN([member(), member(), member()])
     checkpoint = MemberCheckpoint(tmp_path)
+    nan = float("nan")  # never an improvement
 
-    run_epochs(checkpoint, ensemble, [[3.0, 3.0], [2.0, 4.0], [5.0, 1.0]])
+    run_epochs(checkpoint, ensemble, [[3.0, 3.0, nan], [2.0, 4.0, nan], [5.0, 1.0, nan]])
 
-    assert checkpoint.best_epochs == [1, 2]
-    assert checkpoint.best_model_paths == [tmp_path / f"model_{k}" / "best.pt" for k in range(2)]
+    assert checkpoint.best_epochs == [1, 2, -1]
+    assert checkpoint.best_model_paths == [tmp_path / f"model_{k}" / "best.pt" for k in range(3)]
     saved = MPNN.load_from_file(checkpoint.best_model_paths[0])
     assert saved.predictor.ffn[-1][-1].bias.item() == 1.0
+    assert not checkpoint.best_model_paths[2].exists()
 
 
 def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_path):
@@ -198,13 +211,3 @@ def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_
     trainer.callback_metrics = {"val_loss_0": torch.tensor(0.1), "val_loss_1": torch.tensor(0.5)}
     checkpoint.on_validation_end(trainer, ensemble)
     assert checkpoint.best_epochs == [0, 2] and trainer.should_stop
-
-
-def test_nan_loss_is_never_an_improvement(tmp_path):
-    ensemble = EnsembleMPNN([member(), member()])
-    checkpoint = MemberCheckpoint(tmp_path)
-
-    run_epochs(checkpoint, ensemble, [[float("nan"), 1.0]])
-
-    assert checkpoint.best_epochs == [-1, 0]
-    assert not checkpoint.best_model_paths[0].exists()

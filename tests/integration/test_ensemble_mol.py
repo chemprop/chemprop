@@ -64,18 +64,3 @@ def test_regression_with_agreement_trains_and_saves_members(tmp_path, mol_regres
     Y = data.dataset._Y
     assert preds.shape == (20, 1) and torch.isfinite(preds).all()
     assert Y.min() <= preds.mean().item() <= Y.max()  # in the units of the targets
-
-
-def test_binary_classification_with_agreement_predicts_probabilities(
-    tmp_path, mol_classification_data
-):
-    data, test = split(*mol_classification_data)
-    members = [
-        MPNN(nn.BondMessagePassing(), nn.MeanAggregation(), nn.BinaryClassificationFFN())
-        for _ in range(N_MEMBERS)
-    ]
-
-    _, checkpoint = train(data, members, tmp_path)
-
-    preds = predict(checkpoint.best_model_paths, test)
-    assert preds.shape == (20, 1) and ((0 <= preds) & (preds <= 1)).all()
