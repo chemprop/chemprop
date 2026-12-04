@@ -88,7 +88,7 @@ class WeightRecorder(pl.Callback):
         self.weights.append(float(trainer.callback_metrics["agreement_weight"]))
 
 
-def fit(ensemble, data, callbacks=(), max_epochs=2):
+def fit(ensemble, data, callbacks=(), max_epochs=2, ckpt_path=None):
     trainer = pl.Trainer(
         max_epochs=max_epochs,
         logger=False,
@@ -99,7 +99,13 @@ def fit(ensemble, data, callbacks=(), max_epochs=2):
         num_sanity_val_steps=0,
         callbacks=list(callbacks),
     )
-    trainer.fit(ensemble, data.train_dataloader(4), data.val_dataloaders())
+    trainer.fit(
+        ensemble,
+        data.train_dataloader(4),
+        data.val_dataloaders(),
+        ckpt_path=ckpt_path,
+        **LIGHTNING_26_COMPAT_ARGS,
+    )
     return trainer
 
 
@@ -131,9 +137,8 @@ def test_validation_scores_member_k_on_loader_k():
 
     ensemble.on_validation_model_eval()
     for k, (m, loader) in enumerate(zip(ensemble.members, loaders)):
-        expected = m.training_step(
-            next(iter(loader)), 0
-        ).item()  # in eval mode, the same arithmetic as the metric
+        # in eval mode, the same arithmetic as the metric
+        expected = m.training_step(next(iter(loader)), 0).item()
         assert metrics[f"member{k}_val_loss"] == pytest.approx(expected, rel=1e-5)
     for name in ("val_loss", f"val/{ensemble.members[0].metrics[0].alias}"):
         member_values = [metrics[f"member{k}_{name}"] for k in range(2)]
@@ -157,13 +162,11 @@ def test_prediction_and_test_metrics_are_those_of_the_mean_of_the_members(tmp_pa
     bmg = next(iter(loader)).bmg
     expected = torch.stack([m.eval()(bmg) for m in ensemble.members]).mean(0)
     torch.testing.assert_close(preds, expected)
-    alias = ensemble.members[0].metrics[0].alias  # mse
-    assert metrics[f"test/{alias}"] == pytest.approx(
-        ((expected - 1.0) ** 2).mean().item(), rel=1e-5
-    )
+    mse = ((expected - 1.0) ** 2).mean().item()
+    assert metrics[f"test/{ensemble.members[0].metrics[0].alias}"] == pytest.approx(mse, rel=1e-5)
 
     trainer.save_checkpoint(tmp_path / "ensemble.ckpt")
-    reloaded = EnsembleMPNN.load_from_checkpoint(tmp_path / "ensemble.ckpt")
+    reloaded = EnsembleMPNN.load_from_checkpoint(tmp_path / "ensemble.ckpt", None, None)
     torch.testing.assert_close(trainer.predict(reloaded, loader)[0], expected)
     assert reloaded.hparams["agreement_weight"] == ensemble.hparams["agreement_weight"]
 
@@ -198,10 +201,12 @@ class StubTrainer:
         self.callback_metrics = {}
 
 
-def run_epochs(checkpoint, ensemble, losses, trainer=None):
+def run_epochs(checkpoint, ensemble, losses, trainer=None, start=0):
     """Feed one validation loss per member and epoch, changing the weights between epochs"""
-    trainer = trainer or StubTrainer()
-    for epoch, epoch_losses in enumerate(losses):
+    if trainer is None:
+        trainer = StubTrainer()
+        checkpoint.setup(trainer, ensemble, "fit")
+    for epoch, epoch_losses in enumerate(losses, start):
         with torch.no_grad():
             for member in ensemble.members:
                 member.predictor.ffn[-1][-1].bias.fill_(epoch)
@@ -238,35 +243,14 @@ def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_
     run_epochs(checkpoint, ensemble, [[0.1, 0.1]], trainer)
     assert checkpoint.best_epochs == [0, 2]
     trainer.sanity_checking = False
-    trainer.current_epoch = 3
-    trainer.callback_metrics = {
-        "member0_val_loss": torch.tensor(0.1),
-        "member1_val_loss": torch.tensor(0.5),
-    }
-    checkpoint.on_validation_end(trainer, ensemble)
+    run_epochs(checkpoint, ensemble, [[0.1, 0.5]], trainer, start=3)
     assert checkpoint.best_epochs == [0, 2] and trainer.should_stop
 
 
 def fit_with_checkpoint(dirpath, max_epochs, ckpt_path=None):
     data = EnsembleDataset(dataset(np.arange(11.0)[:, None]), [[0, 1], [2, 3]])
-    checkpoint = MemberCheckpoint(dirpath)
-    trainer = pl.Trainer(
-        max_epochs=max_epochs,
-        logger=False,
-        enable_checkpointing=False,
-        enable_progress_bar=False,
-        enable_model_summary=False,
-        accelerator="cpu",
-        callbacks=[checkpoint],
-    )
-    ensemble = EnsembleMPNN([member(), member()])
-    trainer.fit(
-        ensemble,
-        data.train_dataloader(4),
-        data.val_dataloaders(),
-        ckpt_path=ckpt_path,
-        **LIGHTNING_26_COMPAT_ARGS,
-    )
+    checkpoint, ensemble = MemberCheckpoint(dirpath), EnsembleMPNN([member(), member()])
+    trainer = fit(ensemble, data, [checkpoint], max_epochs, ckpt_path)
     return trainer, ensemble, data, checkpoint
 
 

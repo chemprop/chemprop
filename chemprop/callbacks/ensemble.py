@@ -13,16 +13,18 @@ logger = logging.getLogger(__name__)
 
 
 class MemberCheckpoint(Callback):
-    """Save each member of an :class:`EnsembleMPNN` at the epoch of its own lowest validation loss.
+    """Save each member of an :class:`~chemprop.models.EnsembleMPNN` at the epoch of its own lowest
+    validation loss.
 
     Member ``k`` is saved with :func:`~chemprop.models.save_model` to ``dirpath/model_k/best.pt``
-    whenever its validation loss ``member{k}_val_loss`` reaches a new minimum, so the files are those of
-    an ensemble of separately trained models, and ``chemprop predict --model-paths dirpath`` gives
-    the predictions of the ensemble. With ``patience``, a member whose validation loss has not
-    improved for ``patience`` epochs is not saved again, and training stops when this is the case
-    for every member. Validation outside of :meth:`~lightning.pytorch.Trainer.fit` saves nothing.
-    The state of the callback is saved in Lightning checkpoints, so training can be resumed, but a
-    new training raises an error if ``dirpath`` already holds members.
+    whenever its validation loss ``member{k}_val_loss`` reaches a new minimum, so the files are
+    those of an ensemble of separately trained models, and ``chemprop predict --model-paths
+    dirpath`` gives the predictions of the ensemble. With ``patience``, a member whose validation
+    loss has not improved for ``patience`` epochs is not saved again, and training stops when this
+    is the case for every member. Validation outside of
+    :meth:`~lightning.pytorch.Trainer.fit` saves nothing. The state of the callback is saved in
+    Lightning checkpoints, so training can be resumed, but a new training raises an error if
+    ``dirpath`` already holds members.
 
     Parameters
     ----------
@@ -60,7 +62,13 @@ class MemberCheckpoint(Callback):
 
     def setup(self, trainer: Trainer, pl_module: EnsembleMPNN, stage: str) -> None:
         if stage == "fit":  # before a resumed training restores the state
-            self._setup(len(pl_module.members))
+            n_members = len(pl_module.members)
+            self.best_epochs = [-1] * n_members
+            self.best_losses = [float("inf")] * n_members
+            self.best_model_paths = [
+                self.dirpath / f"model_{k}" / "best.pt" for k in range(n_members)
+            ]
+            self._frozen = [False] * n_members
 
     def on_fit_start(self, trainer: Trainer, pl_module: EnsembleMPNN) -> None:
         if all(epoch < 0 for epoch in self.best_epochs) and any(
@@ -87,19 +95,11 @@ class MemberCheckpoint(Callback):
         self.best_losses = list(state_dict["best_losses"])
         self._frozen = list(state_dict["frozen"])
 
-    def _setup(self, n_members: int) -> None:
-        self.best_epochs = [-1] * n_members
-        self.best_losses = [float("inf")] * n_members
-        self.best_model_paths = [self.dirpath / f"model_{k}" / "best.pt" for k in range(n_members)]
-        self._frozen = [False] * n_members
-
     # `EnsembleMPNN` logs the validation losses in its `on_validation_epoch_end`, which Lightning
     # calls after that of the callbacks, so they are read here
     def on_validation_end(self, trainer: Trainer, pl_module: EnsembleMPNN) -> None:
         if trainer.sanity_checking or trainer.state.fn != TrainerFn.FITTING:
             return
-        if len(self.best_epochs) != len(pl_module.members):
-            self._setup(len(pl_module.members))
 
         epoch = trainer.current_epoch
         for k, member in enumerate(pl_module.members):

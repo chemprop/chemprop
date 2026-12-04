@@ -8,7 +8,8 @@ SMIS = ["C", "CC", "CCC", "CCCC", "CO", "CCO", "CCCO", "CN", "CCN", "CCCN", "CCl
 VAL_INDICES = [[0, 1], [2, 3], [4, 5]]
 
 
-def make_dataset(Y, smis=SMIS):
+def make_dataset(Y=None, smis=SMIS):
+    Y = [None] * len(smis) if Y is None else Y
     dataset = MoleculeDataset([MoleculeDatapoint.from_smi(s, y) for s, y in zip(smis, Y)])
     dataset.cache = True
     return dataset
@@ -70,10 +71,6 @@ def test_task_without_labels_in_a_members_training_rows(raw):
         EnsembleDataset(make_dataset(raw, SMIS[:10]), VAL_INDICES).normalize_targets()
 
 
-def unlabeled_dataset(n):
-    return MoleculeDataset([MoleculeDatapoint.from_smi(s) for s in SMIS[:n]])
-
-
 def targets_of(batch):
     return batch.Y[:, 0].tolist()
 
@@ -93,19 +90,27 @@ def test_each_member_gets_shuffled_batches_of_its_own_rows():
 def test_unlabeled_loader_is_cycled_across_epochs():
     labeled = make_dataset(np.arange(11.0)[:, None])
     # 9 training rows per member: 3 steps per epoch of 3 rows; 6 unlabeled rows in batches of 4
-    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(6)).train_dataloader(3, 4)
+    loader = EnsembleDataset(labeled, VAL_INDICES, make_dataset(smis=SMIS[:6])).train_dataloader(
+        3, 4
+    )
     sizes = [len(batch[3][0]) for _ in range(2) for batch, _, _ in loader]
     assert sizes == [4, 2, 4, 2, 4, 2]
     # more unlabeled batches than steps: the epoch keeps its 3 steps
-    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(6)).train_dataloader(3, 1)
+    loader = EnsembleDataset(labeled, VAL_INDICES, make_dataset(smis=SMIS[:6])).train_dataloader(
+        3, 1
+    )
     assert len(list(loader)) == 3
     # a final unlabeled batch of one is dropped (batch normalization needs two)
-    loader = EnsembleDataset(labeled, VAL_INDICES, unlabeled_dataset(5)).train_dataloader(3, 4)
+    loader = EnsembleDataset(labeled, VAL_INDICES, make_dataset(smis=SMIS[:5])).train_dataloader(
+        3, 4
+    )
     assert [len(batch[3][0]) for batch, _, _ in loader] == [4, 4, 4]
 
 
 def test_seeded_training_batches_are_reproducible():
-    ens = EnsembleDataset(make_dataset(np.arange(11.0)[:, None]), VAL_INDICES, unlabeled_dataset(6))
+    ens = EnsembleDataset(
+        make_dataset(np.arange(11.0)[:, None]), VAL_INDICES, make_dataset(smis=SMIS[:6])
+    )
 
     def epoch(seed):
         return [
@@ -129,12 +134,8 @@ def test_val_dataloaders_keep_the_given_order(caplog):
     for k, loader in enumerate(loaders):
         assert sum((targets_of(b) for b in loader), []) == val_indices[k]
     first = list(ens.val_dataloaders(batch_size=4)[0])
-    assert sum((targets_of(b) for b in first), []) == [
-        5.0,
-        0.0,
-        3.0,
-        1.0,
-    ]  # the batch of one is dropped
+    expected = [5.0, 0.0, 3.0, 1.0]  # the batch of one is dropped
+    assert sum((targets_of(b) for b in first), []) == expected
     assert "Dropping last batch of size 1" in caplog.text
     with pytest.raises(ValueError, match="member 1"):  # left without validation data
         EnsembleDataset(ens.dataset, [[0, 1], [2]]).val_dataloaders()

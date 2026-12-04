@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import logging
 from typing import Iterable, Sequence
 
 from lightning import pytorch as pl
@@ -17,8 +16,6 @@ from chemprop.nn.predictors import (
     RegressionFFN,
 )
 from chemprop.nn.transforms import UnscaleTransform
-
-logger = logging.getLogger(__name__)
 
 _SUPPORTED_PREDICTORS = (RegressionFFN, BinaryClassificationFFN, MulticlassClassificationFFN)
 
@@ -42,12 +39,14 @@ class EnsembleMPNN(pl.LightningModule):
     There is a validation dataloader for each member, as given by
     :meth:`~chemprop.data.EnsembleDataset.val_dataloaders`. The validation loss of member ``k`` is
     logged as ``member{k}_val_loss`` and their mean as ``val_loss``; the other metrics of the
-    members are logged likewise, as ``member{k}_val/<metric>`` and ``val/<metric>``. The test
-    metrics are those of the first member, calculated on the predictions of the ensemble. Use a
-    :class:`~chemprop.callbacks.MemberCheckpoint` to keep each member as it was at the epoch of its
-    own lowest validation loss. After training, the ensemble itself holds the weights of the last
-    epoch: to predict with the best members, load them from
-    :attr:`~chemprop.callbacks.MemberCheckpoint.best_model_paths` with :meth:`MPNN.load_from_file`.
+    members are logged likewise, as ``member{k}_val/<metric>`` and ``val/<metric>``. As for an
+    :class:`MPNN`, each member is validated in its own scaled units of the targets. The test metrics
+    are instead those of the first member, calculated on the predictions of the ensemble in the
+    units of the targets, so they are not comparable with the validation metrics.
+
+    A :class:`~chemprop.callbacks.MemberCheckpoint` keeps each member as it was at the epoch of its
+    own lowest validation loss, while the ensemble itself ends training with the weights of the
+    last epoch.
 
     Parameters
     ----------
@@ -95,8 +94,11 @@ class EnsembleMPNN(pl.LightningModule):
         ensemble = EnsembleMPNN(members, agreement_weight=1.0)
         trainer.fit(ensemble, data.train_dataloader(32), data.val_dataloaders())
 
-    ``ensemble/model_k/best.pt`` is then member ``k`` at its best epoch, and ``chemprop predict
-    --model-paths ensemble`` predicts with the ensemble.
+    To predict with the best members:
+
+    .. code-block:: python
+
+        best = EnsembleMPNN([MPNN.load_from_file(p) for p in checkpointing.best_model_paths])
     """
 
     def __init__(
@@ -177,22 +179,16 @@ class EnsembleMPNN(pl.LightningModule):
         match self.members[0].predictor:
             case RegressionFFN():
                 scales = [_scale_of(member) for member in self.members]
-                mean = torch.stack([p * s + m for p, (m, s) in zip(preds, scales)]).mean(0)
-                mean = mean.detach()
+                mean = torch.stack([p * s + m for p, (m, s) in zip(preds, scales)]).mean(0).detach()
                 return sum(((p - (mean - m) / s) ** 2).mean() for p, (m, s) in zip(preds, scales))
             case BinaryClassificationFFN():
-                preds = torch.stack(list(preds))
+                preds = torch.stack(preds)
                 log_probs = F.logsigmoid(torch.stack([preds, -preds], dim=-1))
             case MulticlassClassificationFFN():
-                log_probs = torch.stack(list(preds)).log_softmax(-1)
+                log_probs = torch.stack(preds).log_softmax(-1)
 
-        return self._kl_div_from_mean(log_probs).sum(0).mean()
-
-    @staticmethod
-    def _kl_div_from_mean(log_probs: Tensor) -> Tensor:
         mean_probs = log_probs.exp().mean(0).detach().expand_as(log_probs)
-
-        return F.kl_div(log_probs, mean_probs, reduction="none").sum(-1)
+        return F.kl_div(log_probs, mean_probs, reduction="none").sum(-1).sum(0).mean()
 
     def training_step(self, batch: list[TrainingBatch], batch_idx):
         n_members = len(self.members)
@@ -233,9 +229,12 @@ class EnsembleMPNN(pl.LightningModule):
         for member in self.members:
             member.on_validation_model_eval()
 
-    def validation_step(self, batch: TrainingBatch, batch_idx: int = 0, dataloader_idx: int = 0):
-        if dataloader_idx >= len(self.members):
+    def on_validation_start(self) -> None:
+        n_batches = self.trainer.num_val_batches
+        if len(n_batches) != len(self.members) or 0 in n_batches:
             raise ValueError("Each member needs its own validation dataloader with data!")
+
+    def validation_step(self, batch: TrainingBatch, batch_idx: int = 0, dataloader_idx: int = 0):
         member = self.members[dataloader_idx]
         bmg, V_d, X_d, targets, weights, lt_mask, gt_mask = batch
 
@@ -250,24 +249,19 @@ class EnsembleMPNN(pl.LightningModule):
         for m in member.metrics[:-1]:
             m.update(preds, targets, mask, weights, lt_mask, gt_mask)
 
+    # logged here, and not in `validation_step` as `MPNN` does, because Lightning would add the
+    # index of the dataloader to the names
     def on_validation_epoch_end(self) -> None:
-        if not all(member.metrics[-1].update_called for member in self.members):
-            for member in self.members:
-                for m in member.metrics:
-                    m.reset()
-            raise ValueError("Each member needs its own validation dataloader with data!")
-
         values = {}
         for i, member in enumerate(self.members):
-            for m, name in zip(
-                member.metrics, [f"val/{m.alias}" for m in member.metrics[:-1]] + ["val_loss"]
-            ):
+            names = [f"val/{m.alias}" for m in member.metrics[:-1]] + ["val_loss"]
+            for name, m in zip(names, member.metrics):
                 value = m.compute()
                 self.log(f"member{i}_{name}", value)
                 values.setdefault(name, []).append(value)
                 m.reset()
         for name, member_values in values.items():
-            if len(member_values) == len(self.members):
+            if len(member_values) == len(self.members):  # only the metrics that all members have
                 self.log(name, torch.stack(member_values).mean(), prog_bar=name == "val_loss")
 
     def test_step(self, batch: TrainingBatch, batch_idx: int = 0):
@@ -281,17 +275,13 @@ class EnsembleMPNN(pl.LightningModule):
             m.update(preds, targets, mask, weights, lt_mask, gt_mask)
             self.log(f"test/{m.alias}", m, batch_size=len(bmg))
 
-    def predict_step(self, batch: TrainingBatch, batch_idx: int, dataloader_idx: int = 0) -> Tensor:
-        bmg, V_d, X_d, *_ = batch
-
-        return self(bmg, V_d, X_d)
-
+    predict_step = MPNN.predict_step
     # the optimizer and learning rate schedule of an `MPNN`, over the parameters of all members
     configure_optimizers = MPNN.configure_optimizers
 
     @classmethod
     def load_from_checkpoint(
-        cls, checkpoint_path, map_location=None, *, strict: bool = True, **kwargs
+        cls, checkpoint_path, map_location=None, hparams_file=None, strict=True, **kwargs
     ) -> EnsembleMPNN:
         """Load an ensemble from a checkpoint written during training.
 
@@ -301,6 +291,8 @@ class EnsembleMPNN(pl.LightningModule):
             the path of the checkpoint
         map_location : optional
             where to load the tensors, as in :func:`torch.load`
+        hparams_file : optional
+            not used: the hyperparameters are those saved in the checkpoint
         strict : bool, default=True
             whether the checkpoint must hold exactly the parameters of each member
         **kwargs

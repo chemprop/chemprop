@@ -1,3 +1,4 @@
+import itertools
 from typing import Iterator, Sequence
 
 from lightning.pytorch.utilities.combined_loader import CombinedLoader
@@ -77,7 +78,7 @@ class EnsembleDataset:
         self.unlabeled = unlabeled
         self._val_idxs, self._train_idxs = [], []
         for k, indices in enumerate(val_indices):
-            val_idxs = np.asarray(indices, dtype=int).reshape(-1)
+            val_idxs = np.asarray(indices, dtype=int)
             if ((val_idxs < 0) | (val_idxs >= len(dataset))).any():
                 raise ValueError(f"The validation indices of member {k} are out of range!")
             if len(np.unique(val_idxs)) < len(val_idxs):
@@ -216,9 +217,9 @@ class EnsembleDataset:
         ValueError
             if a member would be left without validation data
         """
-        if any(len(idxs) == 1 for idxs in self._val_idxs) and batch_size > 1:
-            k = next(k for k, idxs in enumerate(self._val_idxs) if len(idxs) == 1)
-            raise ValueError(f"The single validation datum of member {k} would be dropped!")
+        for k, idxs in enumerate(self._val_idxs):
+            if len(idxs) == 1 and batch_size > 1:
+                raise ValueError(f"The single validation datum of member {k} would be dropped!")
         return [
             build_dataloader(self.val_view(k), batch_size, num_workers, shuffle=False)
             for k in range(self.n_members)
@@ -230,20 +231,12 @@ class _CycledLoader:
     the next pass, and restarted when it ends."""
 
     def __init__(self, loader: DataLoader, length: int):
-        self.loader = loader
         self.length = length
-        self._iterator = None
+        # lazy: the first pass over `loader` starts with the first batch requested
+        self._batches = (batch for _ in itertools.repeat(None) for batch in loader)
 
     def __len__(self) -> int:
         return self.length
 
     def __iter__(self) -> Iterator:
-        for _ in range(self.length):
-            if self._iterator is None:
-                self._iterator = iter(self.loader)
-            try:
-                batch = next(self._iterator)
-            except StopIteration:
-                self._iterator = iter(self.loader)
-                batch = next(self._iterator)
-            yield batch
+        return itertools.islice(self._batches, self.length)

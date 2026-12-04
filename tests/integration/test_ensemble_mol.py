@@ -2,7 +2,6 @@ from lightning import pytorch as pl
 import numpy as np
 import pytest
 import torch
-from torch.utils.data import DataLoader
 
 from chemprop import nn
 from chemprop.callbacks import MemberCheckpoint
@@ -40,10 +39,9 @@ def train(data, members, dirpath):
 
 
 def predict(paths, test):
-    loader = DataLoader(test, 64, collate_fn=collate_batch)
     members = [MPNN.load_from_file(path).eval() for path in paths]
     with torch.no_grad():
-        return torch.stack([m(next(iter(loader)).bmg) for m in members]).mean(0)
+        return torch.stack([m(collate_batch(test).bmg) for m in members]).mean(0)
 
 
 @pytest.mark.integration
