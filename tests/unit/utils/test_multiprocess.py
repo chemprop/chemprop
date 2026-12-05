@@ -31,7 +31,9 @@ def test_parallel_execution():
     sys.platform in ["win32", "darwin"], reason="Multiprocessing can hang on Windows and MacOS."
 )
 def test_parallel_is_faster():
-    smis = ["C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(Cl)N=C1" * 100] * 4
+    # Each molecule must take long enough to parse that the work outweighs starting the 4 worker
+    # processes; with 100 repeats, the sequential run is about as fast as the pool's startup.
+    smis = ["C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(Cl)N=C1" * 400] * 4
     keep_h, add_h, ignore_stereo, reorder_atoms = False, False, False, False
 
     start_time = time.time()
