@@ -305,6 +305,9 @@ class CrossEntropyLoss(ChempropMetric):
 
 @LossFunctionRegistry.register("binary-mcc")
 class BinaryMCCLoss(ChempropMetric):
+    # Losses receive logits from `train_step`; metrics receive probabilities from `forward`.
+    _preds_are_logits = True
+
     def __init__(self, task_weights: ArrayLike = 1.0):
         """
         Parameters
@@ -334,7 +337,7 @@ class BinaryMCCLoss(ChempropMetric):
             else weights
         )
 
-        if not (0 <= preds.min() and preds.max() <= 1):  # assume logits
+        if self._preds_are_logits or not (0 <= preds.min() and preds.max() <= 1):
             preds = preds.sigmoid()
 
         TP, FP, TN, FN = self._calc_unreduced_loss(preds, targets.long(), mask, weights, *args)
@@ -366,6 +369,7 @@ class BinaryMCCLoss(ChempropMetric):
 @MetricRegistry.register("binary-mcc")
 class BinaryMCCMetric(BinaryMCCLoss):
     higher_is_better = True
+    _preds_are_logits = False
 
     def compute(self):
         return 1 - super().compute()
@@ -380,6 +384,9 @@ class MulticlassMCCLoss(ChempropMetric):
     .. [mccWiki] https://en.wikipedia.org/wiki/Phi_coefficient#Multiclass_case
     .. [mccSklearn] https://scikit-learn.org/stable/modules/generated/sklearn.metrics.matthews_corrcoef.html
     """
+
+    # Losses receive logits from `train_step`; metrics receive probabilities from `forward`.
+    _preds_are_logits = True
 
     def __init__(self, task_weights: ArrayLike = 1.0):
         """
@@ -410,7 +417,7 @@ class MulticlassMCCLoss(ChempropMetric):
             else weights.view(-1, 1)
         )
 
-        if not (0 <= preds.min() and preds.max() <= 1):  # assume logits
+        if self._preds_are_logits or not (0 <= preds.min() and preds.max() <= 1):
             preds = preds.softmax(2)
 
         p, t, c, s = self._calc_unreduced_loss(preds, targets.long(), mask, weights, *args)
@@ -455,6 +462,7 @@ class MulticlassMCCLoss(ChempropMetric):
 @MetricRegistry.register("multiclass-mcc")
 class MulticlassMCCMetric(MulticlassMCCLoss):
     higher_is_better = True
+    _preds_are_logits = False
 
     def compute(self):
         return 1 - super().compute()
