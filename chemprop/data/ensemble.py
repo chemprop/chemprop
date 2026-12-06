@@ -212,6 +212,7 @@ class EnsembleDataset:
                 unlabeled_batch_size or batch_size,
                 num_workers,
                 seed=seed_of(self.n_members),
+                drop_last=False if len(self.unlabeled) == 1 else None,  # never drop the only batch
             )
             loaders.append(_CycledLoader(unlabeled, max(len(loader) for loader in loaders)))
 

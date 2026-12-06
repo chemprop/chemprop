@@ -124,6 +124,11 @@ def test_unlabeled_loader_is_cycled_across_epochs():
         3, 4
     )
     assert [len(batch[3][0]) for batch, _, _ in loader] == [4, 4, 4]
+    # unless it is the only batch
+    loader = EnsembleDataset(labeled, VAL_INDICES, make_dataset(smis=SMIS[:1])).train_dataloader(
+        3, 4
+    )
+    assert [len(batch[3][0]) for batch, _, _ in loader] == [1, 1, 1]
 
 
 def test_seeded_training_batches_are_reproducible():
