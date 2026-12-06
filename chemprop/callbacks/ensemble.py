@@ -17,11 +17,12 @@ class EnsembleMemberCheckpoint(Callback):
     validation score, by default its lowest validation loss.
 
     Member ``k`` is saved with :func:`~chemprop.models.save_model` to ``dirpath/model_k/best.pt``
-    whenever its score ``member{k}_{monitor}`` improves on its best one by more than ``min_delta``,
-    so the files are those of an ensemble of separately trained models, and ``chemprop predict
-    --model-paths dirpath`` gives the predictions of the ensemble. With ``patience``, a member
-    whose score has not improved for ``patience`` epochs is not saved again, and training stops
-    when this is the case for every member. Validation outside of
+    whenever its score ``member{k}_{monitor}`` improves on its best one, so the files are those of
+    an ensemble of separately trained models, and ``chemprop predict --model-paths dirpath`` gives
+    the predictions of the ensemble. With ``patience``, a member whose score has not improved by
+    more than ``min_delta`` for ``patience`` epochs is not saved again, and training stops when
+    this is the case for every member. So, as in ``chemprop train``, ``min_delta`` affects when a
+    member stops, not which epoch is saved. Validation outside of
     :meth:`~lightning.pytorch.Trainer.fit` saves nothing. The state of the callback is saved in
     Lightning checkpoints, so training can be resumed. Members already in ``dirpath`` are
     overwritten.
@@ -31,8 +32,9 @@ class EnsembleMemberCheckpoint(Callback):
     dirpath : PathLike
         the directory to save the members in
     patience : int | None, default=None
-        the number of epochs without improvement after which a member is no longer saved. If
-        ``None``, every member is saved at its best epoch over the whole training.
+        the number of epochs without an improvement by more than ``min_delta`` after which a
+        member is no longer saved. If ``None``, every member is saved at its best epoch over the
+        whole training.
     output_columns : list[str] | None, default=None
         the names of the targets, saved with each member
     monitor : str, default="val_loss"
@@ -41,7 +43,7 @@ class EnsembleMemberCheckpoint(Callback):
     mode : str, default="min"
         ``"min"`` if a lower value of the metric is better and ``"max"`` if a higher one is
     min_delta : float, default=0.0
-        the least change of the metric that counts as an improvement
+        the least change of the metric that restarts the patience
 
     Attributes
     ----------
@@ -74,6 +76,8 @@ class EnsembleMemberCheckpoint(Callback):
         self.best_scores: list[float] = []
         self.best_model_paths: list[Path] = []
         self._frozen: list[bool] = []
+        self._patience_epochs: list[int] = []
+        self._patience_scores: list[float] = []
 
     def setup(self, trainer: Trainer, pl_module: EnsembleMPNN, stage: str) -> None:
         if stage == "fit":  # before a resumed training restores the state
@@ -84,6 +88,8 @@ class EnsembleMemberCheckpoint(Callback):
                 self.dirpath / f"model_{k}" / "best.pt" for k in range(n_members)
             ]
             self._frozen = [False] * n_members
+            self._patience_epochs = list(self.best_epochs)
+            self._patience_scores = list(self.best_scores)
 
     def on_fit_end(self, trainer: Trainer, pl_module: EnsembleMPNN) -> None:
         for k, epoch in enumerate(self.best_epochs):
@@ -97,12 +103,16 @@ class EnsembleMemberCheckpoint(Callback):
             "best_epochs": self.best_epochs,
             "best_scores": self.best_scores,
             "frozen": self._frozen,
+            "patience_epochs": self._patience_epochs,
+            "patience_scores": self._patience_scores,
         }
 
     def load_state_dict(self, state_dict: dict) -> None:
         self.best_epochs = list(state_dict["best_epochs"])
         self.best_scores = list(state_dict["best_scores"])
         self._frozen = list(state_dict["frozen"])
+        self._patience_epochs = list(state_dict["patience_epochs"])
+        self._patience_scores = list(state_dict["patience_scores"])
 
     # `EnsembleMPNN` logs the validation metrics in its `on_validation_epoch_end`, which Lightning
     # calls after that of the callbacks, so they are read here
@@ -115,11 +125,13 @@ class EnsembleMemberCheckpoint(Callback):
             if self._frozen[k]:
                 continue
             score = float(trainer.callback_metrics[f"member{k}_{self.monitor}"])
-            if self._sign * (self.best_scores[k] - score) > self.min_delta:
+            if self._sign * (self.best_scores[k] - score) > 0:
                 self.best_epochs[k], self.best_scores[k] = epoch, score
                 self.best_model_paths[k].parent.mkdir(parents=True, exist_ok=True)
                 _save_on_cpu(self.best_model_paths[k], member, self.output_columns)
-            elif self.patience is not None and epoch - self.best_epochs[k] >= self.patience:
+            if self._sign * (self._patience_scores[k] - score) > self.min_delta:
+                self._patience_epochs[k], self._patience_scores[k] = epoch, score
+            elif self.patience is not None and epoch - self._patience_epochs[k] >= self.patience:
                 self._frozen[k] = True
 
         if all(self._frozen):

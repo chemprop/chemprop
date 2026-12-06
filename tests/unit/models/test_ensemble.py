@@ -250,11 +250,17 @@ def test_a_member_out_of_patience_is_frozen_and_training_stops_when_all_are(tmp_
 
 def test_checkpoint_monitors_a_metric_in_a_mode_with_a_min_delta(tmp_path):
     ensemble = EnsembleMPNN([member(), member()])
-    checkpoint = EnsembleMemberCheckpoint(tmp_path, monitor="val/r2", mode="max", min_delta=0.5)
+    checkpoint = EnsembleMemberCheckpoint(
+        tmp_path, patience=1, monitor="val/r2", mode="max", min_delta=0.5
+    )
 
-    run_epochs(checkpoint, ensemble, [[1.0, 1.0], [1.2, 3.0], [1.1, 2.0]], monitor="val/r2")
+    # any improvement is saved, but only one by more than min_delta restarts the patience
+    trainer = run_epochs(
+        checkpoint, ensemble, [[1.0, 1.0], [1.25, 3.0], [1.75, 2.0]], monitor="val/r2"
+    )
 
-    assert checkpoint.best_epochs == [0, 1] and checkpoint.best_scores == [1.0, 3.0]
+    assert checkpoint.best_epochs == [1, 1] and checkpoint.best_scores == [1.25, 3.0]
+    assert trainer.should_stop
     with pytest.raises(ValueError):
         EnsembleMemberCheckpoint(tmp_path, mode="lowest")
 
