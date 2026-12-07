@@ -16,11 +16,16 @@ CONVERSIONS = [convert_model_dict_v1_to_v2, convert_model_dict_v2_1_to_v2_4]
 def convert_model_file_to_latest(
     model_file_in: PathLike, model_file_out: PathLike, *, weights_only: bool | None = None
 ) -> None:
+    if resolve_weights_only(weights_only):
+        raise RuntimeError(
+            f"Could not convert '{model_file_in}' with `weights_only=True`. Converting to the "
+            "latest version uses a custom unpickler to load model files, so it requires "
+            "`weights_only=False`. This can execute arbitrary code. If you trust this file, pass "
+            "`weights_only=False` (`--weights-only false` on the command line)."
+        )
+
     model_dict = torch.load(
-        model_file_in,
-        map_location="cpu",
-        pickle_module=v2_0_to_v2_1,
-        weights_only=resolve_weights_only(weights_only),
+        model_file_in, map_location="cpu", pickle_module=v2_0_to_v2_1, weights_only=False
     )
 
     *optional_conversions, final_conversion = CONVERSIONS
