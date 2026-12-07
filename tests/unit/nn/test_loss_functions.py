@@ -442,16 +442,21 @@ def test_SID(spectra, threshold, expected_loss):
 
 
 @pytest.mark.parametrize(
-    "spectra,expected_loss",
-    [(SPECTRA[0], torch.tensor(0.007737522)), (SPECTRA[1], torch.tensor(0.4554207))],
+    "spectra,threshold,expected_loss",
+    [
+        (SPECTRA[0], None, torch.tensor(0.007737522)),
+        (SPECTRA[1], None, torch.tensor(0.4554207)),
+        (SPECTRA[1], 0.15, torch.tensor(0.3965075)),
+    ],
 )
-def test_JSD(spectra, expected_loss):
+def test_JSD(spectra, threshold, expected_loss):
     """
     Test on the JSD loss function. Expected values are scipy's jensenshannon(p, t) ** 2 for each
-    spectrum normalized over its valid bins, weighted and averaged over spectra.
+    spectrum normalized over its valid bins (predictions clamped at the threshold first), weighted
+    and averaged over spectra.
     """
     preds, targets, mask, weights = spectra
-    loss = JSD()(preds, targets, mask, weights)
+    loss = JSD(threshold=threshold)(preds, targets, mask, weights)
     torch.testing.assert_close(loss, expected_loss)
 
 
