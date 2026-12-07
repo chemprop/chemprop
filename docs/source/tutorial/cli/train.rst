@@ -313,7 +313,11 @@ The reaction and molecule SMILES columns can be ordered in any way. However, the
 Training on Spectra
 ^^^^^^^^^^^^^^^^^^^
 
-Spectra training is different than other datatypes because it considers the predictions of all targets together. Targets for spectra should be provided as the values for the spectrum at a specific position in the spectrum. Target values must be non-negative, and missing values are allowed. Spectra predictions are configured to return only positive values, using an exponential function by default or a Softplus function with :code:`--spectral-activation softplus`, and normalize them to sum each spectrum to 1. Spectral losses and metrics compare whole spectra, renormalizing predictions and targets over the non-missing positions of each spectrum. Spectral prediction are still in beta and will be updated in the future.
+Spectral prediction differs from other tasks because all target columns are treated as bins of a single spectrum. Target intensities must be non-negative, and missing values are allowed.
+
+Predicted spectra are non-negative and normalized to sum to 1. The spectral activation can be selected using :code:`--spectral-activation`, with :code:`exp` (default) and :code:`softplus` available.
+
+Spectral losses and metrics (SID, JSD, and Wasserstein) compare whole spectra after normalizing predictions and targets over the valid target bins.
 
 
 Additional Features
