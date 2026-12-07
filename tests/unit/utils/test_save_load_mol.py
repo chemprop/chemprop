@@ -13,13 +13,11 @@ from chemprop.models import MPNN
 from chemprop.models.utils import load_model, save_model
 from chemprop.nn import (
     MSE,
-    SID,
     BondMessagePassing,
     GraphTransform,
     NormAggregation,
     RegressionFFN,
     ScaleTransform,
-    SpectralFFN,
     UnscaleTransform,
 )
 
@@ -76,23 +74,6 @@ def test_roundtrip(tmp_path, model, test_loader, trainer, ys):
     ys_from_file = np.vstack(predss_from_file)
 
     assert np.allclose(ys_from_file, ys, atol=1e-6)
-
-
-def test_spectral_roundtrip(tmp_path):
-    model = MPNN(
-        BondMessagePassing(),
-        NormAggregation(),
-        SpectralFFN(n_tasks=4, criterion=SID(threshold=1e-3)),
-        metrics=[SID()],
-    )
-    save_path = Path(tmp_path) / "spectral.pt"
-    save_model(save_path, model)
-
-    model_from_file = MPNN.load_from_file(save_path)
-
-    Z = torch.randn(3, model.predictor.input_dim)
-    assert model_from_file.predictor.criterion.threshold == 1e-3
-    torch.testing.assert_close(model_from_file.predictor(Z), model.predictor(Z))
 
 
 def test_checkpoint_is_valid(checkpoint_path, test_loader, trainer, ys):

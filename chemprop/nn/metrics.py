@@ -553,7 +553,7 @@ class _SpectralMetric(ChempropMetric):
     averaged over the remaining spectra.
     """
 
-    # spectra are evaluated as a whole, not per target
+    # spectra are evaluated as a whole, not per spectral bin
     supports_individual_scores = False
 
     def __init__(self, task_weights: ArrayLike = 1.0, threshold: float | None = None):
@@ -610,9 +610,9 @@ class SID(_SpectralMetric):
 @MetricRegistry.register("jsd")
 class JSD(_SpectralMetric):
     def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
-        med = (preds + targets) * 0.5
+        mixture = (preds + targets) * 0.5
         # zeros are replaced by one before the log, so 0 * log(0) = 0 with finite gradients
-        log_p, log_t, log_m = (x.masked_fill(x == 0, 1).log() for x in (preds, targets, med))
+        log_p, log_t, log_m = (x.masked_fill(x == 0, 1).log() for x in (preds, targets, mixture))
 
         return 0.5 * preds * (log_p - log_m) + 0.5 * targets * (log_t - log_m)
 
