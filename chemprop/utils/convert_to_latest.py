@@ -23,8 +23,10 @@ def convert_model_file_to_latest(
         weights_only=resolve_weights_only(weights_only),
     )
 
+    *optional_conversions, final_conversion = CONVERSIONS
+
     errors = {}
-    for convert in CONVERSIONS:
+    for convert in optional_conversions:
         try:
             model_dict = convert(model_dict)
         except Exception as e:
@@ -41,8 +43,14 @@ def convert_model_file_to_latest(
                 "from the command line with `--multi-hot-atom-featurizer-mode v1`."
             )
 
-    if len(errors) == len(CONVERSIONS):
-        raise RuntimeError(f"Could not apply any conversion to '{model_file_in}'. Errors: {errors}")
+    try:
+        model_dict = final_conversion(model_dict)
+    except Exception as e:
+        raise RuntimeError(
+            f"Could not convert '{model_file_in}' to the latest version: "
+            f"`{final_conversion.__name__}` failed. Errors from earlier conversions: {errors}"
+        ) from e
+    logger.debug(f"Applied `{final_conversion.__name__}`")
 
     torch.save(model_dict, model_file_out)
 
