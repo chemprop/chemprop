@@ -64,3 +64,7 @@ For users who have not yet made the switch to Chemprop v2.0, please reference th
 ### v1 Known Issues
 
 We have discontinued support for v1 since v2 has been released, but we still appreciate v1 bug reports and will tag them as [`v1-wontfix`](https://github.com/chemprop/chemprop/issues?q=label%3Av1-wontfix+) so the community can find them easily.
+
+## Related MCP resources
+
+- [PubMed Biomedical Literature MCP](https://mcpstamp.com/free-servers/pubmed-biomedical-literature-mcp/) provides zero-key PubMed abstract searches and citation lookups for MCP clients.
