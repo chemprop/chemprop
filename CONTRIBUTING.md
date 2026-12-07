@@ -84,7 +84,7 @@ are adapted from the
   you tried, why you made a choice, or what you know about your use case.
 * **Fix the root cause.** Ensure any bug fixes address the underlying problem,
   not just hide the symptom.
-* **Keep it maintainable.** Do not add unreasonable amounts of tech debt. New
+* **Keep it maintainable.** Avoid shortcuts that make future changes harder. New
   code should match the style of the rest of the code base.
 * **Add the tests your change needs, and no more.** Tests should fail without
   your change and pass with it. Avoid many near-duplicate tests and tests of
