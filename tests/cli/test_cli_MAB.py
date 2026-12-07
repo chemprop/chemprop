@@ -812,8 +812,6 @@ def test_predict_ensemble_uncertainty_ensemble_method(
         "--model-paths",
         regression_only_atom_model_path,
         regression_only_atom_model_path,
-        "--cal-path",
-        input_path,
         "--uncertainty-method",
         "ensemble",
         "-o",

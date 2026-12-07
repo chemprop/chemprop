@@ -685,9 +685,11 @@ def make_MAB_prediction_for_models(
                     uncertainty_calibrator.fit(cal_preds, cal_uncs, cal_targets, cal_mask)
                 else:
                     uncertainty_calibrator.fit(cal_uncs, cal_targets, cal_mask)
+                test_uncss.append(
+                    uncertainty_calibrator.apply(torch.mean(test_individual_uncs, dim=0))
+                )
                 for i in range(test_individual_uncs.shape[0]):
                     test_individual_uncs[i] = uncertainty_calibrator.apply(test_individual_uncs[i])
-                test_uncss.append(torch.mean(test_individual_uncs, dim=0))
     else:
         test_uncss = [
             torch.mean(test_individual_uncs, dim=0) if test_individual_uncs is not None else None
