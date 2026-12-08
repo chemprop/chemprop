@@ -104,6 +104,7 @@ def get_column_names(
     splits_col: str | None,
     weight_col: str | None,
     no_header_row: bool = False,
+    descriptor_cols: Sequence[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     df_cols = pd.read_csv(path, index_col=False, nrows=0).columns.tolist()
 
@@ -121,7 +122,11 @@ def get_column_names(
             for column in df_cols
             if column
             not in set(
-                input_cols + (ignore_cols or []) + ([splits_col] or []) + ([weight_col] or [])
+                input_cols
+                + (ignore_cols or [])
+                + list(descriptor_cols or [])
+                + [splits_col]
+                + [weight_col]
             )
         )
 
