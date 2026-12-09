@@ -34,7 +34,13 @@ from chemprop.featurizers.molgraph.reaction import (
 from chemprop.models.utils import load_model, load_output_columns
 from chemprop.nn.message_passing import BondMessagePassing
 from chemprop.nn.metrics import BoundedMixin
-from chemprop.nn.predictors import EvidentialFFN, MulticlassClassificationFFN, MveFFN, QuantileFFN
+from chemprop.nn.predictors import (
+    BinaryDirichletFFN,
+    EvidentialFFN,
+    MulticlassClassificationFFN,
+    MveFFN,
+    QuantileFFN,
+)
 from chemprop.uncertainty import (
     MVEWeightingCalibrator,
     NoUncertaintyEstimator,
@@ -479,7 +485,7 @@ def make_prediction_for_models(
             logger.info(f"{evaluator.alias}: {metric_value.tolist()}")
 
     if args.uncertainty_method == "none" and isinstance(
-        models[0].predictor, (MveFFN, EvidentialFFN, QuantileFFN)
+        models[0].predictor, (MveFFN, EvidentialFFN, QuantileFFN, BinaryDirichletFFN)
     ):
         test_preds = test_preds[..., 0]
         test_individual_preds = test_individual_preds[..., 0]
@@ -721,7 +727,8 @@ def make_MAB_prediction_for_models(
                 logger.info(f"{evaluator.alias} ({kind}): {metric_value.tolist()}")
 
     if args.uncertainty_method == "none" and isinstance(
-        next(p for p in models[0].predictors if p is not None), (MveFFN, EvidentialFFN, QuantileFFN)
+        next(p for p in models[0].predictors if p is not None),
+        (MveFFN, EvidentialFFN, QuantileFFN, BinaryDirichletFFN),
     ):
         test_predss = [
             test_preds[..., 0] if test_preds is not None else None for test_preds in test_predss
