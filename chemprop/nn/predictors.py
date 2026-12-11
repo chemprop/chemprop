@@ -336,24 +336,45 @@ class MulticlassDirichletFFN(MulticlassClassificationFFN):
         return F.softplus(Y) + 1
 
 
-class _Exp(nn.Module):
-    def forward(self, X: Tensor):
-        return X.exp()
-
-
 @PredictorRegistry.register("spectral")
 class SpectralFFN(_FFNPredictorBase):
     n_targets = 1
     _T_default_criterion = SID
     _T_default_metric = SID
 
-    def __init__(self, *args, spectral_activation: str | None = "softplus", **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        n_tasks: int = 1,
+        input_dim: int = DEFAULT_HIDDEN_DIM,
+        hidden_dim: int | Sequence[int] = 300,
+        n_layers: int = 1,
+        dropout: float = 0.0,
+        activation: str | nn.Module = "relu",
+        criterion: ChempropMetric | None = None,
+        task_weights: Tensor | None = None,
+        threshold: float | None = None,
+        output_transform: UnscaleTransform | None = None,
+        *,
+        spectral_activation: str | None = "exp",
+    ):
+        super().__init__(
+            n_tasks,
+            input_dim,
+            hidden_dim,
+            n_layers,
+            dropout,
+            activation,
+            criterion,
+            task_weights,
+            threshold,
+            output_transform,
+        )
 
         match spectral_activation:
-            case "exp":
-                spectral_activation = _Exp()
-            case "softplus" | None:
+            case "exp" | None:
+                # numerically stable exp; renormalizing in forward() is redundant but harmless
+                spectral_activation = nn.Softmax(dim=1)
+            case "softplus":
                 spectral_activation = nn.Softplus()
             case _:
                 raise ValueError(
@@ -361,11 +382,11 @@ class SpectralFFN(_FFNPredictorBase):
                     "Expected one of 'exp', 'softplus' or None."
                 )
 
-        self.ffn.add_module("spectral_activation", spectral_activation)
+        self.spectral_activation = spectral_activation
 
     def forward(self, Z: Tensor) -> Tensor:
         Y = super().forward(Z)
-        Y = self.ffn.spectral_activation(Y)
+        Y = self.spectral_activation(Y)
         return Y / Y.sum(1, keepdim=True)
 
     train_step = forward

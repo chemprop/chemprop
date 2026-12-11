@@ -49,6 +49,7 @@ __all__ = [
     "BinaryF1Score",
     "DirichletLoss",
     "SID",
+    "JSD",
     "Wasserstein",
     "QuantileLoss",
     "NLogProbEnrichment",
@@ -544,45 +545,84 @@ class DirichletLoss(ChempropMetric):
         return f"v_kl={self.v_kl}"
 
 
-@LossFunctionRegistry.register("sid")
-class SID(ChempropMetric):
-    def __init__(self, task_weights: ArrayLike = 1.0, threshold: float | None = None, **kwargs):
-        super().__init__(task_weights, **kwargs)
+class _SpectralMetric(ChempropMetric):
+    """Base class for metrics that compare predicted and target spectra.
 
-        self.threshold = threshold
+    Predictions and targets are normalized to sum to one over the valid bins of each spectrum.
+    Spectra with fewer than two valid bins or no target intensity are excluded, and the loss is
+    averaged over the remaining spectra.
+    """
 
-    def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, mask: Tensor, *args) -> Tensor:
-        if self.threshold is not None:
-            preds = preds.clamp(min=self.threshold)
+    # spectra are evaluated as a whole, not per spectral bin
+    supports_individual_scores = False
 
-        preds_norm = preds / (preds * mask).sum(1, keepdim=True)
-
-        targets = targets.masked_fill(~mask, 1)
-        preds_norm = preds_norm.masked_fill(~mask, 1)
-
-        return (preds_norm / targets).log() * preds_norm + (targets / preds_norm).log() * targets
-
-    def extra_repr(self) -> str:
-        return f"threshold={self.threshold}"
-
-
-@LossFunctionRegistry.register(["earthmovers", "wasserstein"])
-class Wasserstein(ChempropMetric):
     def __init__(self, task_weights: ArrayLike = 1.0, threshold: float | None = None):
         super().__init__(task_weights)
 
         self.threshold = threshold
 
-    def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, mask: Tensor, *args) -> Tensor:
+    def update(
+        self,
+        preds: Tensor,
+        targets: Tensor,
+        mask: Tensor | None = None,
+        weights: Tensor | None = None,
+        *args,
+    ) -> None:
+        mask = torch.ones_like(targets, dtype=torch.bool) if mask is None else mask
+        weights = (
+            torch.ones(targets.shape[0], dtype=torch.float, device=targets.device)
+            if weights is None
+            else weights
+        )
+
         if self.threshold is not None:
             preds = preds.clamp(min=self.threshold)
 
-        preds_norm = preds / (preds * mask).sum(1, keepdim=True)
+        preds = preds.masked_fill(~mask, 0)
+        targets = targets.masked_fill(~mask, 0)
+        valid = (mask.sum(1, keepdim=True) >= 2) & (targets.sum(1, keepdim=True) > 0)
+        # only excluded spectra are guarded, so a valid spectrum with no predicted mass gives NaN
+        preds = preds / torch.where(valid, preds.sum(1, keepdim=True), 1)
+        targets = targets / torch.where(valid, targets.sum(1, keepdim=True), 1)
 
-        return (targets.cumsum(1) - preds_norm.cumsum(1)).abs()
+        L = self._calc_unreduced_loss(preds, targets, mask)
+        L = (L * weights.view(-1, 1) * self.task_weights).masked_fill(~valid, 0)
+
+        self.total_loss += L.sum()
+        self.num_samples += valid.sum()
 
     def extra_repr(self) -> str:
         return f"threshold={self.threshold}"
+
+
+@LossFunctionRegistry.register("sid")
+@MetricRegistry.register("sid")
+class SID(_SpectralMetric):
+    def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
+        # an additive epsilon keeps zero intensities finite without zeroing small gradients
+        eps = 1e-8
+
+        return (preds - targets) * ((preds + eps).log() - (targets + eps).log())
+
+
+@LossFunctionRegistry.register("jsd")
+@MetricRegistry.register("jsd")
+class JSD(_SpectralMetric):
+    def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
+        mixture = (preds + targets) * 0.5
+        # zeros are replaced by one before the log, so 0 * log(0) = 0 with finite gradients
+        log_p, log_t, log_m = (x.masked_fill(x == 0, 1).log() for x in (preds, targets, mixture))
+
+        return 0.5 * preds * (log_p - log_m) + 0.5 * targets * (log_t - log_m)
+
+
+@LossFunctionRegistry.register(["wasserstein", "earthmovers"])  # "earthmovers" is the previous name
+@MetricRegistry.register("wasserstein")
+class Wasserstein(_SpectralMetric):
+    def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
+        # terms at masked bins are kept, so moving mass across missing bins still costs distance
+        return (targets.cumsum(1) - preds.cumsum(1)).abs()
 
 
 @LossFunctionRegistry.register(["quantile", "pinball"])

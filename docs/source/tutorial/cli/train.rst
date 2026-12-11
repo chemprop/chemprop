@@ -196,8 +196,8 @@ The loss function can be specified using the :code:`--loss-function <function>` 
 **Spectral**:
 
  * :code:`sid` Spectral information divergence (default)
- * :code:`earthmovers` Earth mover's distance (or first-order Wasserstein distance)
- * :code:`wasserstein` See above.
+ * :code:`jsd` Jensen-Shannon divergence
+ * :code:`wasserstein` Earth mover's distance (or first-order Wasserstein distance)
 
 Evaluation Metrics
 ------------------
@@ -231,6 +231,7 @@ The following evaluation metrics are supported during training:
 **Spectral**:
 
  * :code:`sid` Spectral information divergence (default)
+ * :code:`jsd` Jensen-Shannon divergence
  * :code:`wasserstein` Earth mover's distance (or first-order Wasserstein distance)
 
 
@@ -312,11 +313,11 @@ The reaction and molecule SMILES columns can be ordered in any way. However, the
 Training on Spectra
 ^^^^^^^^^^^^^^^^^^^
 
-Spectra training is different than other datatypes because it considers the predictions of all targets together. Targets for spectra should be provided as the values for the spectrum at a specific position in the spectrum. Spectra predictions are configured to return only positive values and normalize them to sum each spectrum to 1. Spectral prediction are still in beta and will be updated in the future.
+Spectral prediction differs from other tasks because all target columns are treated as bins of a single spectrum. Target intensities must be non-negative, and missing values are allowed.
 
-.. Activation to enforce positivity is an exponential function by default but can also be set as a Softplus function, according to the argument :code:`--spectral-activation <exp or softplus>`. Value positivity is enforced on input targets as well using a floor value that replaces negative or smaller target values with the floor value, customizable with the argument :code:`--spectra_target_floor <float>` (default 1e-8).
+Predicted spectra are non-negative and normalized to sum to 1. The spectral activation can be selected using :code:`--spectral-activation`, with :code:`exp` (default) and :code:`softplus` available.
 
-.. In absorption spectra, sometimes the phase of collection will create regions in the spectrum where data collection or prediction would be unreliable. To exclude these regions, include paths to phase features for your data (:code:`--phase-features-path <path>`) and a mask indicating the spectrum regions that are supported (:code:`--spectra-phase-mask-path <path>`). The format for the mask file is a .csv file with columns for the spectrum positions and rows for the phases, with column and row labels in the same order as they appear in the targets and features files.
+Spectral losses and metrics (SID, JSD, and Wasserstein) compare whole spectra after normalizing predictions and targets over the valid target bins.
 
 
 Additional Features

@@ -144,8 +144,28 @@ class TestPredictorPerLayer:
     def test_spectral_ffn_per_layer(self, hidden_dims):
         from chemprop.nn.predictors import SpectralFFN
 
-        pred = SpectralFFN(n_tasks=1, input_dim=200, hidden_dim=hidden_dims)
+        pred = SpectralFFN(n_tasks=5, input_dim=200, hidden_dim=hidden_dims)
         z = torch.randn(2, 200)
         out = pred(z)
-        assert out.shape == (2, 1)
+        assert out.shape == (2, 5)
         assert torch.allclose(out.sum(-1), torch.ones(2), atol=1e-5)
+        assert pred.n_tasks == 5
+
+    @pytest.mark.parametrize("spectral_activation", ["exp", "softplus", None])
+    def test_spectral_ffn_activations(self, spectral_activation):
+        from chemprop.nn.predictors import SpectralFFN
+
+        pred = SpectralFFN(n_tasks=4, input_dim=10, spectral_activation=spectral_activation)
+        last = [m for m in pred.ffn.modules() if isinstance(m, torch.nn.Linear)][-1]
+        b = torch.tensor([1000.0, 999.0, 0.0, -1000.0])  # exp(b) overflows in float32
+        with torch.no_grad():
+            last.weight.zero_()
+            last.bias.copy_(b)
+
+        if spectral_activation in ("exp", None):
+            expected = b.softmax(0)
+        else:
+            expected = torch.nn.functional.softplus(b)
+            expected = expected / expected.sum()
+
+        torch.testing.assert_close(pred(torch.randn(2, 10)), expected.expand(2, 4))
