@@ -27,7 +27,13 @@ describes how to merge code changes into this repository.
   mergability, compilation and test suite compliance; the results of these tests
   will be visible on the PR page.
 * The PR description must say who you are. See [Identifying Yourself](#identifying-yourself).
-* If you're providing a new feature, you **must** add test cases and documentation.
+* If you're providing a new feature, you must add test cases and documentation. Try to match the
+  style of the existing tests and docs. Be judicious with the scope of added tests by covering the
+  most important aspects of the feature, while avoiding bloating the test suite with cases unlikely
+  to fail. Where possible, place new tests next to similar tests in the existing files, rather than
+  adding new test files.
+* If you're providing a bug fix, prefer to make minor adjustments to existing tests, rather than add
+  new tests. 
 * When the code is ready to go, run the test suite with `pytest tests` and check
   the formatting as described in [Formatting](#formatting).
 * When you're ready to be considered for merging, click the "Ready for review"
