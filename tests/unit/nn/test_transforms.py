@@ -100,6 +100,13 @@ def test_from_standard_scaler(mean, scale, scaler):
     assert torch.all(scale_transform.scale == torch.tensor([2.0, 3.0])).item()
 
 
+def test_to_standard_scaler(mean, scale, pad, scale_transform):
+    scaler = scale_transform.to_standard_scaler(anti_pad=pad)
+
+    np.testing.assert_array_equal(scaler.mean_, mean)
+    np.testing.assert_array_equal(scaler.scale_, scale)
+
+
 def test_scale_transform_forward_train(scale_transform, X):
     scale_transform.train()
     output_X = scale_transform(X)
