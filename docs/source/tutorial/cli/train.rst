@@ -39,7 +39,7 @@ Input Data
 
 In order to train a model, you must provide training data containing molecules (as SMILES strings) and known target values. Targets can either be real numbers, if performing regression, or binary (i.e. 0s and 1s), if performing classification. Target values which are unknown can be left as blanks. A model can be trained as either single- or multi-task.
 
-The data file must be be a **CSV file with a header row**. For example:
+The data file must be a **CSV file with a header row**. For example:
 
 .. code-block::
 
@@ -249,7 +249,7 @@ It is also possible to freeze the weights of a loaded Chemprop model during trai
 Finetuning Foundation Models
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-During finetuning one can pretrain a model on an unrelated task and then re-use the learned representation in a new task to improve predictions. This has the effect of improving predictions, particularly on small datasets, by circumventing the need to the model to re-learn the basic facets of molecules representation. 
+During finetuning one can pretrain a model on an unrelated task and then re-use the learned representation in a new task to improve predictions. This has the effect of improving predictions, particularly on small datasets, by circumventing the need for the model to re-learn the basic facets of molecules representation. 
 
 Unlike Transfer Learning, this does **not** require that the downstream task's FFN has the same architecture as the pretrained model. When finetuning, the Message Passing (depth, hidden size, activation function, etc.) and Aggregation configurations are fixed to be whatever they were during pretraining, but the FNN is initialized from scratch according to the users request and then trained.
 
