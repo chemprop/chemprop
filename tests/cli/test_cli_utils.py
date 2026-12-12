@@ -174,6 +174,29 @@ def test_get_column_names(
     assert input_cols + target_cols == expected
 
 
+@pytest.mark.parametrize(
+    "descriptor_cols,expected_targets",
+    [(None, ["y", "temperature", "pressure"]), (["temperature"], ["y", "pressure"])],
+)
+def test_get_column_names_excludes_descriptor_columns(data_dir, descriptor_cols, expected_targets):
+    """
+    Testing that inferred target columns leave out the extra descriptor columns.
+    """
+    input_cols, target_cols = get_column_names(
+        data_dir / "regression/mol/mol_with_descriptors.csv",
+        None,
+        None,
+        None,
+        None,
+        "split",
+        None,
+        descriptor_cols=descriptor_cols,
+    )
+
+    assert input_cols == ["smiles"]
+    assert target_cols == expected_targets
+
+
 @pytest.mark.parametrize("string,expected_output", [(1, "1.000000e+00"), (1e-77, "1.000000e-77")])
 def test__to_str(string: float, expected_output: str):
     """

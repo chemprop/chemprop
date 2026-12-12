@@ -827,6 +827,7 @@ def validate_train_args(args):
         args.splits_column,
         args.weight_column,
         args.no_header_row,
+        args.descriptors_columns,
     )
 
     args.input_columns = input_cols
