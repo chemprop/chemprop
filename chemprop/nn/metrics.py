@@ -332,7 +332,7 @@ class BinaryMCCLoss(ChempropMetric):
             torch.ones(targets.shape[0], dtype=torch.float, device=targets.device)
             if weights is None
             else weights
-        )
+        ).view(-1, 1)
 
         if not (0 <= preds.min() and preds.max() <= 1):  # assume logits
             preds = preds.sigmoid()
@@ -405,10 +405,10 @@ class MulticlassMCCLoss(ChempropMetric):
     ):
         mask = torch.ones_like(targets, dtype=torch.bool) if mask is None else mask
         weights = (
-            torch.ones((targets.shape[0], 1), dtype=torch.float, device=targets.device)
+            torch.ones(targets.shape[0], dtype=torch.float, device=targets.device)
             if weights is None
-            else weights.view(-1, 1)
-        )
+            else weights
+        ).view(-1, 1)
 
         if not (0 <= preds.min() and preds.max() <= 1):  # assume logits
             preds = preds.softmax(2)
