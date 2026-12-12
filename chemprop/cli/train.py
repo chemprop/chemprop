@@ -2139,13 +2139,13 @@ def evaluate_and_save_MAB_predictions(
         targets = np.nan_to_num(targets, nan=0.0)
         weights = torch.ones(targets.shape[0])
         lt_mask = (
-            torch.from_numpy(test_dset.lt_mask)
-            if test_dset.lt_mask[0] is not None and test_dset.lt_mask[0][0] is not None
+            torch.from_numpy(lt_mask)
+            if lt_mask[0] is not None and lt_mask[0][0] is not None
             else None
         )
         gt_mask = (
-            torch.from_numpy(test_dset.gt_mask)
-            if test_dset.gt_mask[0] is not None and test_dset.gt_mask[0][0] is not None
+            torch.from_numpy(gt_mask)
+            if gt_mask[0] is not None and gt_mask[0][0] is not None
             else None
         )
 
