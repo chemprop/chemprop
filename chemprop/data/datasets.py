@@ -813,6 +813,11 @@ class MulticomponentDataset(_MolGraphDatasetMixin, Dataset):
     def mols(self) -> list[list[Chem.Mol]]:
         return list(zip(*[dset.mols for dset in self.datasets]))
 
+    @property
+    def Y(self) -> np.ndarray:
+        """the (scaled) targets of the first component"""
+        return self.datasets[0].Y
+
     def normalize_targets(self, scaler: StandardScaler | None = None) -> StandardScaler:
         return self.datasets[0].normalize_targets(scaler)
 

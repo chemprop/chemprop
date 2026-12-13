@@ -92,6 +92,14 @@ def test_predict_quick(monkeypatch, data_path, model_path):
         "solvent",
         "--model-path",
         model_path,
+        "--uncertainty-method",
+        "dropout",
+        "--cal-path",
+        input_path,
+        "--calibration-method",
+        "zscaling",
+        "--evaluation-methods",
+        "nll-regression",
     ]
 
     with monkeypatch.context() as m:
