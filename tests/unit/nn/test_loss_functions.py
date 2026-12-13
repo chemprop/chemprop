@@ -8,11 +8,13 @@ from chemprop.nn.metrics import (
     SID,
     BCELoss,
     BinaryMCCLoss,
+    BinaryMCCMetric,
     BoundedMSE,
     CrossEntropyLoss,
     DirichletLoss,
     EvidentialLoss,
     MulticlassMCCLoss,
+    MulticlassMCCMetric,
     MVELoss,
     NLogProbEnrichment,
     PointQuantileLoss,
@@ -333,7 +335,7 @@ def test_CrossEntropy(preds, targets, mask, weights, task_weights, lt_mask, gt_m
     "preds,targets,mask,weights,task_weights,lt_mask,gt_mask,expected_loss",
     [
         (
-            torch.tensor([0, 1, 1, 0]),
+            torch.tensor([0.0, 1, 1, 0]).logit(),
             torch.tensor([0, 1, 1, 0]),
             torch.ones([4], dtype=torch.bool),
             torch.ones(1),
@@ -343,7 +345,7 @@ def test_CrossEntropy(preds, targets, mask, weights, task_weights, lt_mask, gt_m
             torch.tensor(0, dtype=torch.float),
         ),
         (
-            torch.tensor([0, 1, 0, 1, 1, 1, 0, 1, 1]),
+            torch.tensor([0.0, 1, 0, 1, 1, 1, 0, 1, 1]).logit(),
             torch.tensor([0, 1, 1, 0, 1, 1, 0, 0, 1]),
             torch.ones([9], dtype=torch.bool),
             torch.ones(1),
@@ -357,6 +359,7 @@ def test_CrossEntropy(preds, targets, mask, weights, task_weights, lt_mask, gt_m
 def test_BinaryMCC(preds, targets, mask, weights, task_weights, lt_mask, gt_mask, expected_loss):
     """
     Test on the BinaryMCC loss function for classification. Values have been checked using TorchMetrics.
+    The loss takes logits; the logits of probabilities 0 and 1 are -inf and inf.
     """
     binary_mcc_loss = BinaryMCCLoss(task_weights)
     loss = binary_mcc_loss(preds, targets, mask, weights, lt_mask, gt_mask)
@@ -367,9 +370,7 @@ def test_BinaryMCC(preds, targets, mask, weights, task_weights, lt_mask, gt_mask
     "preds,targets,mask,weights,task_weights,lt_mask,gt_mask,expected_loss",
     [
         (
-            torch.tensor(
-                [[[0.16, 0.26, 0.58], [0.22, 0.61, 0.17]], [[0.71, 0.09, 0.20], [0.05, 0.82, 0.13]]]
-            ),
+            torch.tensor([[[0, 0, 100.0], [0, 100.0, 0]], [[100.0, 0, 0], [0, 100.0, 0]]]),
             torch.tensor([[2, 1], [0, 0]]),
             torch.ones([2, 2], dtype=torch.bool),
             torch.ones([2]),
@@ -379,9 +380,7 @@ def test_BinaryMCC(preds, targets, mask, weights, task_weights, lt_mask, gt_mask
             torch.tensor(0.5, dtype=torch.float),
         ),
         (
-            torch.tensor(
-                [[[0.16, 0.26, 0.58], [0.22, 0.61, 0.17]], [[0.71, 0.09, 0.20], [0.05, 0.82, 0.13]]]
-            ),
+            torch.tensor([[[0, 0, 100.0], [0, 100.0, 0]], [[100.0, 0, 0], [0, 100.0, 0]]]),
             torch.tensor([[2, 1], [0, 0]]),
             torch.tensor([[1, 1], [0, 1]], dtype=torch.bool),
             torch.ones([2]),
@@ -396,11 +395,54 @@ def test_MulticlassMCC(
     preds, targets, mask, weights, task_weights, lt_mask, gt_mask, expected_loss
 ):
     """
-    Test on the MulticlassMCC loss function for classification.
+    Test on the MulticlassMCC loss function for classification. The loss takes logits; these give
+    each sample's most likely class a probability of 1.
     """
     multiclass_mcc_loss = MulticlassMCCLoss(task_weights)
     loss = multiclass_mcc_loss(preds, targets, mask, weights, lt_mask, gt_mask)
     torch.testing.assert_close(loss, expected_loss)
+
+
+@pytest.mark.parametrize(
+    "logits",
+    [
+        torch.tensor([[0.9], [0.8], [0.3], [0.2]]),  # every logit lies in [0, 1]
+        torch.tensor([[0.9], [0.8], [0.3], [-0.01]]),
+    ],
+)
+def test_BinaryMCC_takes_logits_in_unit_interval(logits):
+    """
+    The loss receives logits, which can all lie in [0, 1]. It must not mistake them for
+    probabilities, so it must agree with the metric given the probabilities.
+    """
+    targets = torch.tensor([[1.0], [1.0], [0.0], [0.0]])
+    metric = BinaryMCCMetric()
+    metric.update(logits.sigmoid(), targets)
+
+    loss = BinaryMCCLoss()(logits, targets)
+
+    torch.testing.assert_close(loss, 1 - metric.compute())
+
+
+@pytest.mark.parametrize(
+    "logits",
+    [
+        torch.tensor([[[0.9, 0.1, 0.2]], [[0.1, 0.8, 0.3]], [[0.2, 0.3, 0.7]]]),  # all in [0, 1]
+        torch.tensor([[[0.9, 0.1, 0.2]], [[0.1, 0.8, 0.3]], [[0.2, 0.3, -0.7]]]),
+    ],
+)
+def test_MulticlassMCC_takes_logits_in_unit_interval(logits):
+    """
+    The loss receives logits, which can all lie in [0, 1]. It must not mistake them for
+    probabilities, so it must agree with the metric given the probabilities.
+    """
+    targets = torch.tensor([[0], [1], [1]])
+    metric = MulticlassMCCMetric()
+    metric.update(logits.softmax(2), targets)
+
+    loss = MulticlassMCCLoss()(logits, targets)
+
+    torch.testing.assert_close(loss, 1 - metric.compute())
 
 
 @pytest.mark.parametrize(

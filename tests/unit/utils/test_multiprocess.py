@@ -31,7 +31,7 @@ def test_parallel_execution():
     sys.platform in ["win32", "darwin"], reason="Multiprocessing can hang on Windows and MacOS."
 )
 def test_parallel_is_faster():
-    smis = ["C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(Cl)N=C1" * 100] * 4
+    smis = ["C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(N=C1)C1=CC=C(Cl)N=C1" * 600] * 4
     keep_h, add_h, ignore_stereo, reorder_atoms = False, False, False, False
 
     start_time = time.time()
