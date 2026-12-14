@@ -1793,8 +1793,8 @@ def build_MAB_model(
             atom_constrainer = ConstrainerFFN(
                 n_constraints=n_atom_cons,
                 fp_dim=mp.output_dims[0],
-                hidden_dim=args.bond_constrainer_ffn_hidden_dim,
-                n_layers=args.bond_constrainer_ffn_num_layers,
+                hidden_dim=args.atom_constrainer_ffn_hidden_dim,
+                n_layers=args.atom_constrainer_ffn_num_layers,
                 dropout=args.dropout,
                 activation=args.activation,
             )
