@@ -520,7 +520,10 @@ def save_predictions(args, model, output_columns, test_preds, test_uncs, output_
     df_test[output_columns] = test_preds
 
     if args.uncertainty_method not in ["none", "classification"]:
-        df_test[unc_columns] = np.round(test_uncs, 6)
+        if test_uncs.ndim == 3:
+            df_test[unc_columns] = format_probability_string(test_uncs.numpy())
+        else:
+            df_test[unc_columns] = np.round(test_uncs, 6)
 
     if output_path.suffix == ".pkl":
         df_test = df_test.reset_index(drop=True)
@@ -547,8 +550,8 @@ def save_individual_predictions(
         output_columns = [
             item
             for i in range(len(model_paths))
-            for col in output_columns
-            for item in (f"{col}_model_{i}", f"{col}_prob_model_{i}")
+            for item in [f"{col}_model_{i}" for col in output_columns]
+            + [f"{col}_prob_model_{i}" for col in output_columns]
         ]
 
         predicted_class_labels = test_individual_preds.argmax(axis=-1)
@@ -569,9 +572,13 @@ def save_individual_predictions(
     df_test[output_columns] = test_individual_preds
 
     if args.uncertainty_method not in ["none", "classification", "ensemble"]:
+        if test_individual_uncs.ndim == 4:
+            test_individual_uncs = format_probability_string(test_individual_uncs.numpy())
+        else:
+            test_individual_uncs = np.round(test_individual_uncs, 6)
         m, n, t = test_individual_uncs.shape
         test_individual_uncs = np.transpose(test_individual_uncs, (1, 0, 2)).reshape(n, m * t)
-        df_test[unc_columns] = np.round(test_individual_uncs, 6)
+        df_test[unc_columns] = test_individual_uncs
 
     output_path = output_path.parent / Path(
         str(args.output.stem) + "_individual" + str(output_path.suffix)
