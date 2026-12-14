@@ -44,6 +44,7 @@ from .metrics import (
     MVELoss,
     QuantileLoss,
     R2Score,
+    TaskAveragedMetric,
     Wasserstein,
 )
 from .predictors import (
@@ -73,6 +74,7 @@ __all__ = [
     "ConstrainerFFN",
     "ChempropMetric",
     "ClassificationMixin",
+    "TaskAveragedMetric",
     "LossFunctionRegistry",
     "MetricRegistry",
     "MSE",
