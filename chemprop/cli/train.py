@@ -792,6 +792,13 @@ def validate_train_args(args):
                 message="To freeze the first `n` layers of the FFN via `--frzn-ffn-layers`. The message passing layer should also be frozen with `--freeze-encoder`.",
             )
 
+    if args.loss_function == "nlogprob_enrichment":
+        raise ArgumentError(
+            argument=None,
+            message="The `nlogprob_enrichment` loss function is not yet supported in the CLI. "
+            "Please use it through the Python API (see `examples/training_NLogProbEnrichment.ipynb`).",
+        )
+
     if args.class_balance and args.task_type != "classification":
         raise ArgumentError(
             argument=None, message="Class balance is only applicable for classification tasks."
