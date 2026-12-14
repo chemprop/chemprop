@@ -46,7 +46,7 @@ class ClassBalanceSampler(Sampler):
         self.rg = np.random.default_rng(seed)
 
         idxs = np.arange(len(Y))
-        actives = Y.any(1)
+        actives = np.nan_to_num(Y, nan=0).any(1)
 
         self.pos_idxs = idxs[actives]
         self.neg_idxs = idxs[~actives]
