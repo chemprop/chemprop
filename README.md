@@ -25,6 +25,9 @@ Chemprop recently underwent a ground-up rewrite and new major release (v2.0.0). 
 
 **License:** Chemprop is free to use under the [MIT License](LICENSE.txt). The Chemprop logo is free to use under [CC0 1.0](docs/source/_static/images/logo/LICENSE.txt).
 
+> [!IMPORTANT]
+> **Official sources only:** Chemprop is developed and supported only through this GitHub repository and our [documentation](https://chemprop.readthedocs.io), and is distributed only through [PyPI](https://pypi.org/project/chemprop/), [conda-forge](https://anaconda.org/conda-forge/chemprop) and [Docker Hub](https://hub.docker.com/r/chemprop/chemprop). Other websites using the Chemprop name are not affiliated with us and may be unsafe. We do not offer paid support or web contact forms. For help, please [open an issue](https://github.com/chemprop/chemprop/issues). See #1453 for details.
+
 **References**: Please cite the appropriate papers if Chemprop is helpful to your research.
 
 - **Version 1**: [Chemprop: A Machine Learning Package for Chemical Property Prediction](https://doi.org/10.1021/acs.jcim.3c01250).
