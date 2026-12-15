@@ -32,7 +32,7 @@ def build_MAB_data_from_files(
 ):
     df = pd.read_csv(p_data, index_col=False)
 
-    X_d_extra = df[descriptor_cols] if descriptor_cols else None
+    X_d_extra = df[descriptor_cols].to_numpy(np.single, copy=True) if descriptor_cols else None
 
     smis = df[smiles_cols[0]].values if smiles_cols is not None else df.iloc[:, 0].values
     mols = parallel_execute(
@@ -90,8 +90,7 @@ def build_MAB_data_from_files(
                 for mf in molecule_featurizers
             ]
         )
-        if X_ds[0] is not None:
-            X_ds = np.hstack([X_ds, mol_descriptors])
+        X_ds = mol_descriptors if X_ds[0] is None else np.hstack([X_ds, mol_descriptors])
 
     lt_mask = [None] * n_datapoints
     gt_mask = [None] * n_datapoints
