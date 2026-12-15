@@ -27,6 +27,7 @@ from .datasets import (
     MulticomponentDataset,
     ReactionDataset,
 )
+from .ensemble import EnsembleDataset
 from .molgraph import MolGraph
 from .samplers import ClassBalanceSampler, SeededSampler
 from .splitting import SplitType, make_split_indices, split_data_by_indices
@@ -55,6 +56,7 @@ __all__ = [
     "MolAtomBondDataset",
     "MulticomponentDataset",
     "MolGraphDataset",
+    "EnsembleDataset",
     "MolGraph",
     "ClassBalanceSampler",
     "SeededSampler",
