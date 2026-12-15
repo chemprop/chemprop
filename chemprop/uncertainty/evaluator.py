@@ -363,6 +363,6 @@ class MulticlassConformalEvaluator(MulticlassClassificationEvaluator):
     """
 
     def evaluate(self, uncs: Tensor, targets: Tensor, mask: Tensor) -> Tensor:
-        targets_one_hot = torch.nn.functional.one_hot(targets, num_classes=uncs.shape[2])
+        targets_one_hot = torch.nn.functional.one_hot(targets.long(), num_classes=uncs.shape[2])
         covered_mask = torch.max(uncs * targets_one_hot, dim=-1)[0] > 0
         return (covered_mask & mask).sum(0) / mask.sum(0)

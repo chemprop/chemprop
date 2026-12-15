@@ -619,7 +619,7 @@ class MulticlassConformalCalibrator(MulticlassClassificationCalibrator):
             targets_j = targets[:, j][mask_j]
             scores_j = scores[:, j][mask_j]
 
-            scores_j = torch.gather(scores_j, 1, targets_j.unsqueeze(1)).squeeze(1)
+            scores_j = torch.gather(scores_j, 1, targets_j.long().unsqueeze(1)).squeeze(1)
             num_data = targets_j.shape[0]
             if self.alpha >= 1 / (num_data + 1):
                 q_level = math.ceil((num_data + 1) * (1 - self.alpha)) / num_data
