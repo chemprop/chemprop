@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from chemprop.cli.hpopt import NO_HYPEROPT, NO_OPTUNA, NO_RAY
@@ -616,6 +617,170 @@ def test_predict_regression_only_bond(
     with monkeypatch.context() as m:
         m.setattr("sys.argv", args)
         main()
+
+
+def _load_mab_csv(data_dir):
+    import ast
+
+    df = pd.read_csv(data_dir / "mol_atom_bond" / "regression.csv")
+    truth = {}
+    for _, row in df.iterrows():
+        truth[row["smiles"]] = {
+            "mol_y1": float(row["mol_y1"]),
+            "atom_y1": sorted(ast.literal_eval(row["atom_y1"])),
+            "bond_y1": sorted(ast.literal_eval(row["bond_y1"])),
+        }
+    return truth
+
+
+def _cell_values(cell):
+    """Parse a test_predictions.csv cell (single float, empty, or list repr) to a sorted list."""
+    import ast
+
+    if isinstance(cell, str):
+        vals = ast.literal_eval(cell)
+        if not isinstance(vals, list):
+            vals = [vals]
+    elif pd.isna(cell):
+        vals = []
+    else:
+        vals = [cell]
+    return sorted(float(v) for v in vals)
+
+
+def test_test_predictions_include_true_values_mab(
+    monkeypatch, regression_data_path, tmp_path, data_dir
+):
+    input_path, smiles, mol_targets, atom_targets, bond_targets, weight = regression_data_path
+
+    args = [
+        "chemprop",
+        "train",
+        "-i",
+        input_path,
+        "--smiles-columns",
+        smiles,
+        "--mol-target-columns",
+        *mol_targets,
+        "--atom-target-columns",
+        *atom_targets,
+        "--bond-target-columns",
+        *bond_targets,
+        "--epochs",
+        "3",
+        "--num-workers",
+        "0",
+        "--keep-h",
+        "--reorder-atoms",
+        "--split-sizes",
+        "0.4",
+        "0.3",
+        "0.3",
+        "--save-dir",
+        str(tmp_path),
+    ]
+
+    with monkeypatch.context() as m:
+        m.setattr("sys.argv", args)
+        main()
+
+    predictions_df = pd.read_csv(tmp_path / "model_0" / "test_predictions.csv")
+    truth = _load_mab_csv(data_dir)
+
+    for col in ["mol_y1", "mol_y2", "atom_y1", "atom_y2", "bond_y1", "bond_y2"]:
+        assert f"{col}_true" in predictions_df.columns
+    assert predictions_df["mol_y1_true"].notna().all()
+
+    for _, row in predictions_df.iterrows():
+        t = truth[row["smiles"]]
+        assert _cell_values(row["mol_y1_true"]) == sorted([t["mol_y1"]])
+        assert _cell_values(row["atom_y1_true"]) == t["atom_y1"]
+        assert _cell_values(row["bond_y1_true"]) == t["bond_y1"]
+
+
+def test_test_predictions_true_values_partial_mab_targets(
+    monkeypatch, regression_data_path, tmp_path
+):
+    # bond targets only: atom/mol target lists are all-None (guards the np.concatenate/split paths)
+    input_path, smiles, mol_targets, atom_targets, bond_targets, weight = regression_data_path
+
+    args = [
+        "chemprop",
+        "train",
+        "-i",
+        input_path,
+        "--smiles-columns",
+        smiles,
+        "--bond-target-columns",
+        *bond_targets,
+        "--epochs",
+        "3",
+        "--num-workers",
+        "0",
+        "--keep-h",
+        "--reorder-atoms",
+        "--split-sizes",
+        "0.4",
+        "0.3",
+        "0.3",
+        "--save-dir",
+        str(tmp_path),
+    ]
+
+    with monkeypatch.context() as m:
+        m.setattr("sys.argv", args)
+        main()
+
+    predictions_df = pd.read_csv(tmp_path / "model_0" / "test_predictions.csv")
+    assert "bond_y1_true" in predictions_df.columns
+    assert "bond_y2_true" in predictions_df.columns
+    assert "atom_y1_true" not in predictions_df.columns
+    assert "mol_y1_true" not in predictions_df.columns
+
+
+def test_test_predictions_include_true_values_mab_multiclass(
+    monkeypatch, multiclass_data_path, tmp_path
+):
+    input_path, smiles, mol_targets, atom_targets, bond_targets, weight = multiclass_data_path
+
+    args = [
+        "chemprop",
+        "train",
+        "-i",
+        input_path,
+        "--smiles-columns",
+        smiles,
+        "--mol-target-columns",
+        *mol_targets,
+        "--atom-target-columns",
+        *atom_targets,
+        "--bond-target-columns",
+        *bond_targets,
+        "--epochs",
+        "3",
+        "--num-workers",
+        "0",
+        "--task-type",
+        "multiclass",
+        "--keep-h",
+        "--reorder-atoms",
+        "--split-sizes",
+        "0.4",
+        "0.3",
+        "0.3",
+        "--save-dir",
+        str(tmp_path),
+    ]
+
+    with monkeypatch.context() as m:
+        m.setattr("sys.argv", args)
+        main()
+
+    predictions_df = pd.read_csv(tmp_path / "model_0" / "test_predictions.csv")
+    for col in ["mol_y1", "mol_y2", "atom_y1", "atom_y2", "bond_y1", "bond_y2"]:
+        assert f"{col}_true" in predictions_df.columns
+        assert f"{col}_prob" in predictions_df.columns
+    assert len(predictions_df) > 0
 
 
 def test_train_bounded_quick(monkeypatch, bounded_data_path):
