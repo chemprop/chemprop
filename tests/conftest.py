@@ -5,9 +5,6 @@ import numpy as np
 import pandas as pd
 import pytest
 from rdkit import Chem
-from torch.utils._pytree import GetAttrKey, register_pytree_node
-
-from chemprop.data import BatchMolGraph
 
 _DATA_DIR = Path(__file__).parent / "data"
 _DF = pd.read_csv(_DATA_DIR / "smis.csv")

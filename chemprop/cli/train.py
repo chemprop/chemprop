@@ -791,6 +791,13 @@ def validate_train_args(args):
                 message="To freeze the first `n` layers of the FFN via `--frzn-ffn-layers`. The message passing layer should also be frozen with `--freeze-encoder`.",
             )
 
+    if args.loss_function == "nlogprob_enrichment":
+        raise ArgumentError(
+            argument=None,
+            message="The `nlogprob_enrichment` loss function is not yet supported in the CLI. "
+            "Please use it through the Python API (see `examples/training_NLogProbEnrichment.ipynb`).",
+        )
+
     if args.class_balance and args.task_type != "classification":
         raise ArgumentError(
             argument=None, message="Class balance is only applicable for classification tasks."
@@ -2146,13 +2153,13 @@ def evaluate_and_save_MAB_predictions(
         targets = np.nan_to_num(targets, nan=0.0)
         weights = torch.ones(targets.shape[0])
         lt_mask = (
-            torch.from_numpy(test_dset.lt_mask)
-            if test_dset.lt_mask[0] is not None and test_dset.lt_mask[0][0] is not None
+            torch.from_numpy(lt_mask)
+            if lt_mask[0] is not None and lt_mask[0][0] is not None
             else None
         )
         gt_mask = (
-            torch.from_numpy(test_dset.gt_mask)
-            if test_dset.gt_mask[0] is not None and test_dset.gt_mask[0][0] is not None
+            torch.from_numpy(gt_mask)
+            if gt_mask[0] is not None and gt_mask[0][0] is not None
             else None
         )
 
