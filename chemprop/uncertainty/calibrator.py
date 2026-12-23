@@ -87,9 +87,15 @@ class ZScalingCalibrator(RegressionCalibrator):
     """
 
     def fit(self, preds: Tensor, uncs: Tensor, targets: Tensor, mask: Tensor) -> Self:
-        scalings = np.zeros(uncs.shape[1])
+        scalings = np.ones(uncs.shape[1])
         for j in range(uncs.shape[1]):
-            mask_j = mask[:, j]
+            mask_j = mask[:, j] & (uncs[:, j] > 0)
+            if not mask_j.any():
+                logger.warning(
+                    f"Task {j} has no positive calibration uncertainties, so its uncertainties are "
+                    "left unchanged."
+                )
+                continue
             preds_j = preds[:, j][mask_j].numpy()
             uncs_j = uncs[:, j][mask_j].numpy()
             targets_j = targets[:, j][mask_j].numpy()
