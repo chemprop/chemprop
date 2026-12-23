@@ -2,6 +2,7 @@ import pytest
 import torch
 
 from chemprop.nn.ffn import MLP, ConstrainerFFN
+from chemprop.nn.predictors import SpectralFFN
 
 
 class TestMLPBuild:
@@ -142,8 +143,6 @@ class TestPredictorPerLayer:
 
     @pytest.mark.parametrize("hidden_dims", [300, [128, 64]])
     def test_spectral_ffn_per_layer(self, hidden_dims):
-        from chemprop.nn.predictors import SpectralFFN
-
         pred = SpectralFFN(n_tasks=5, input_dim=200, hidden_dim=hidden_dims)
         z = torch.randn(2, 200)
         out = pred(z)
@@ -153,8 +152,6 @@ class TestPredictorPerLayer:
 
     @pytest.mark.parametrize("spectral_activation", ["exp", "softplus", None])
     def test_spectral_ffn_activations(self, spectral_activation):
-        from chemprop.nn.predictors import SpectralFFN
-
         pred = SpectralFFN(n_tasks=4, input_dim=10, spectral_activation=spectral_activation)
         last = [m for m in pred.ffn.modules() if isinstance(m, torch.nn.Linear)][-1]
         b = torch.tensor([1000.0, 999.0, 0.0, -1000.0])  # exp(b) overflows in float32

@@ -73,6 +73,7 @@ from chemprop.nn.message_passing import (
     MABBondMessagePassing,
     MulticomponentMessagePassing,
 )
+from chemprop.nn.metrics import _SpectralMetric
 from chemprop.nn.transforms import GraphTransform, ScaleTransform, UnscaleTransform
 from chemprop.utils import Factory
 from chemprop.utils.utils import EnumMapping
@@ -478,15 +479,6 @@ def add_train_args(parser: ArgumentParser) -> ArgumentParser:
     train_args.add_argument(
         "--alpha", type=float, help="Target error bounds for quantile interval loss (default 0.1)"
     )
-    # TODO: Add in v2.1
-    # train_args.add_argument(  # TODO: Is threshold the same thing as the spectra target floor? I'm not sure but combined them.
-    #     "-T",
-    #     "--threshold",
-    #     "--spectra-target-floor",
-    #     type=float,
-    #     default=1e-8,
-    #     help="spectral threshold limit. v1 help string: Values in targets for dataset type spectra are replaced with this value, intended to be a small positive number used to enforce positive values.",
-    # )
     train_args.add_argument(
         "--metrics",
         "--metric",
@@ -805,6 +797,21 @@ def validate_train_args(args):
             message="Spectral tasks do not support `--mol-target-columns`, `--atom-target-columns` "
             "or `--bond-target-columns`.",
         )
+
+    if args.task_type != "spectral":
+        spectral_loss = args.loss_function and issubclass(
+            LossFunctionRegistry[args.loss_function], _SpectralMetric
+        )
+        spectral_metric = any(
+            issubclass(MetricRegistry[metric], _SpectralMetric) for metric in args.metrics or []
+        )
+
+        if spectral_loss or spectral_metric:
+            raise ArgumentError(
+                argument=None,
+                message="Spectral losses and metrics (sid, jsd and wasserstein) are only supported "
+                "for spectral tasks.",
+            )
 
     valid_tracking_metrics = (
         args.metrics or [PredictorRegistry[args.task_type]._T_default_metric.alias]
@@ -1143,6 +1150,30 @@ def save_feat_desc_splits(args: Namespace, train_indices, val_indices, test_indi
         save_npz_split(args.bond_descriptors_path, "bond_desc_")
 
 
+def normalize_spectral_targets(data, data_path):
+    """Clamp negative spectral targets to zero and normalize each spectrum to sum to one over its
+    observed bins. Spectra with no target intensity raise an error."""
+    Y = np.array([d.y for d in data[0]])
+    n_negative = (Y < 0).sum()
+    if n_negative > 0:
+        logger.warning(f"Clamped {n_negative} negative spectral targets in {data_path} to zero.")
+        Y[Y < 0] = 0
+
+    mass = np.nansum(Y, axis=1, keepdims=True)
+    zero_mass = np.flatnonzero(mass == 0)
+    if len(zero_mass) > 0:
+        raise ValueError(
+            f"Spectra at datapoint indices {zero_mass.tolist()} in {data_path} have no target "
+            "intensity. Please remove these datapoints."
+        )
+
+    Y = Y / mass
+
+    for datapoints in data:
+        for d, y in zip(datapoints, Y):
+            d.y = y
+
+
 def build_splits(args, format_kwargs, featurization_kwargs):
     """build the train/val/test splits"""
     logger.info(f"Pulling data from file(s): {args.data_path}")
@@ -1181,7 +1212,7 @@ def build_splits(args, format_kwargs, featurization_kwargs):
                 **featurization_kwargs,
             )
         else:
-            return build_data_from_files(
+            data = build_data_from_files(
                 data_path,
                 p_descriptors=args.descriptors_path,
                 descriptor_cols=args.descriptors_columns,
@@ -1192,6 +1223,9 @@ def build_splits(args, format_kwargs, featurization_kwargs):
                 **format_kwargs,
                 **featurization_kwargs,
             )
+            if args.task_type == "spectral":
+                normalize_spectral_targets(data, data_path)
+            return data
 
     if len(args.data_path) == 3:
         if args.num_replicates > 1:
@@ -1463,14 +1497,6 @@ def build_datasets(args, train_data, val_data, test_data):
                 else:
                     output = label + " set is empty."
                 logger.info("\n" + output)
-    else:
-        for dataset, label in zip(
-            [train_dset, val_dset, test_dset], ["Training", "Validation", "Test"]
-        ):
-            if isinstance(dataset, MulticomponentDataset):
-                dataset = dataset.datasets[0]
-            if dataset is not None and (dataset.Y < 0).any():
-                raise ValueError(f"{label} data contains negative spectral targets.")
 
     return train_dset, val_dset, test_dset
 
@@ -1498,7 +1524,6 @@ def build_criterion(args, predictor_cls, task_weights: torch.Tensor) -> Chemprop
     else:
         return None
 
-    # threshold=args.threshold, TODO: Add in v2.1
     return Factory.build(loss_cls, task_weights=task_weights, **loss_kwargs)
 
 

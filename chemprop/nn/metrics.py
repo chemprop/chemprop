@@ -548,18 +548,13 @@ class DirichletLoss(ChempropMetric):
 class _SpectralMetric(ChempropMetric):
     """Base class for metrics that compare predicted and target spectra.
 
-    Predictions and targets are normalized to sum to one over the valid bins of each spectrum.
-    Spectra with fewer than two valid bins or no target intensity are excluded, and the loss is
-    averaged over the remaining spectra.
+    Predictions and targets must be non-negative. Both are normalized to sum to one over the valid
+    bins of each spectrum. Spectra with no target intensity over their valid bins are excluded,
+    and the loss is averaged over the remaining spectra.
     """
 
     # spectra are evaluated as a whole, not per spectral bin
     supports_individual_scores = False
-
-    def __init__(self, task_weights: ArrayLike = 1.0, threshold: float | None = None):
-        super().__init__(task_weights)
-
-        self.threshold = threshold
 
     def update(
         self,
@@ -576,31 +571,24 @@ class _SpectralMetric(ChempropMetric):
             else weights
         )
 
-        if self.threshold is not None:
-            preds = preds.clamp(min=self.threshold)
-
         preds = preds.masked_fill(~mask, 0)
         targets = targets.masked_fill(~mask, 0)
-        valid = (mask.sum(1, keepdim=True) >= 2) & (targets.sum(1, keepdim=True) > 0)
+        valid = targets.sum(1, keepdim=True) > 0
         # only excluded spectra are guarded, so a valid spectrum with no predicted mass gives NaN
         preds = preds / torch.where(valid, preds.sum(1, keepdim=True), 1)
         targets = targets / torch.where(valid, targets.sum(1, keepdim=True), 1)
 
-        L = self._calc_unreduced_loss(preds, targets, mask)
+        L = self._calc_unreduced_loss(preds, targets)
         L = (L * weights.view(-1, 1) * self.task_weights).masked_fill(~valid, 0)
 
         self.total_loss += L.sum()
         self.num_samples += valid.sum()
-
-    def extra_repr(self) -> str:
-        return f"threshold={self.threshold}"
 
 
 @LossFunctionRegistry.register("sid")
 @MetricRegistry.register("sid")
 class SID(_SpectralMetric):
     def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
-        # an additive epsilon keeps zero intensities finite without zeroing small gradients
         eps = 1e-8
 
         return (preds - targets) * ((preds + eps).log() - (targets + eps).log())
@@ -621,7 +609,6 @@ class JSD(_SpectralMetric):
 @MetricRegistry.register("wasserstein")
 class Wasserstein(_SpectralMetric):
     def _calc_unreduced_loss(self, preds: Tensor, targets: Tensor, *args) -> Tensor:
-        # terms at masked bins are kept, so moving mass across missing bins still costs distance
         return (targets.cumsum(1) - preds.cumsum(1)).abs()
 
 

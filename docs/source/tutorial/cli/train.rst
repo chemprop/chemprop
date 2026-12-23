@@ -313,11 +313,11 @@ The reaction and molecule SMILES columns can be ordered in any way. However, the
 Training on Spectra
 ^^^^^^^^^^^^^^^^^^^
 
-Spectral prediction differs from other tasks because all target columns are treated as bins of a single spectrum. Target intensities must be non-negative, and missing values are allowed.
+Spectral prediction differs from other tasks because all target columns are treated as bins of a single spectrum. Missing values are allowed. Negative target intensities are clamped to zero with a warning, and each target spectrum is then normalized to sum to 1 over its observed bins. Spectra with no target intensity must be removed from the data.
 
 Predicted spectra are non-negative and normalized to sum to 1. The spectral activation can be selected using :code:`--spectral-activation`, with :code:`exp` (default) and :code:`softplus` available.
 
-Spectral losses and metrics (SID, JSD, and Wasserstein) compare whole spectra after normalizing predictions and targets over the valid target bins.
+Spectral losses and metrics (SID, JSD, and Wasserstein) are only available for spectral tasks. They compare whole spectra after normalizing predictions and targets over the observed bins.
 
 
 Additional Features
