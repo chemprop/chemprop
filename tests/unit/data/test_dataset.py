@@ -6,7 +6,7 @@ from rdkit import Chem
 from sklearn.preprocessing import StandardScaler
 
 from chemprop.data.datapoints import LazyMoleculeDatapoint, MoleculeDatapoint
-from chemprop.data.datasets import CuikmolmakerDataset, MoleculeDataset
+from chemprop.data.datasets import CuikmolmakerDataset, MoleculeDataset, MulticomponentDataset
 from chemprop.data.molgraph import MolGraph
 from chemprop.featurizers.molgraph.molecule import (
     CuikmolmakerMolGraphFeaturizer,
@@ -203,3 +203,18 @@ def test_cache(dataset: MoleculeDataset, cache):
         calls.append(call(i))
 
     dataset.mg_cache.__getitem__.assert_has_calls(calls)
+
+
+def test_multicomponent_targets_come_from_first_component():
+    first = MoleculeDataset(
+        [MoleculeDatapoint.from_smi(smi, np.array([y])) for smi, y in [("C", 1.0), ("CC", 3.0)]]
+    )
+    second = MoleculeDataset([MoleculeDatapoint.from_smi(smi) for smi in ["O", "CO"]])
+    dset = MulticomponentDataset([first, second])
+
+    np.testing.assert_array_equal(dset.Y, [[1.0], [3.0]])
+
+    dset.normalize_targets()
+
+    np.testing.assert_array_equal(dset.Y, [[-1.0], [1.0]])
+    np.testing.assert_array_equal(dset.Y, first.Y)
