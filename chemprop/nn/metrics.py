@@ -574,7 +574,6 @@ class _SpectralMetric(ChempropMetric):
         preds = preds.masked_fill(~mask, 0)
         targets = targets.masked_fill(~mask, 0)
         valid = targets.sum(1, keepdim=True) > 0
-        # only excluded spectra are guarded, so a valid spectrum with no predicted mass gives NaN
         preds = preds / torch.where(valid, preds.sum(1, keepdim=True), 1)
         targets = targets / torch.where(valid, targets.sum(1, keepdim=True), 1)
 
