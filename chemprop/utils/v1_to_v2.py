@@ -271,7 +271,7 @@ def convert_hyper_parameters_v1_to_v2(model_v1_dict: dict) -> dict:
         "classification": "bce",
         "regression": "mse",
         "multiclass": "ce",
-        "specitra": "sid",
+        "spectra": "sid",
     }
     str_loss_fn = getattr(args_v1, "loss_function", loss_fn_defaults[args_v1.dataset_type])
     T_loss_fn = LossFunctionRegistry[renamed_metrics.get(str_loss_fn, str_loss_fn)]
@@ -279,7 +279,9 @@ def convert_hyper_parameters_v1_to_v2(model_v1_dict: dict) -> dict:
     hyper_parameters_v2["predictor"] = AttributeDict(
         {
             "activation": args_v1.activation,
-            "cls": PredictorRegistry[args_v1.dataset_type],
+            "cls": PredictorRegistry[
+                "spectral" if args_v1.dataset_type == "spectra" else args_v1.dataset_type
+            ],
             "criterion": Factory.build(T_loss_fn, task_weights=task_weights),
             "task_weights": None,
             "dropout": args_v1.dropout,
@@ -300,6 +302,8 @@ def convert_hyper_parameters_v1_to_v2(model_v1_dict: dict) -> dict:
         hyper_parameters_v2["predictor"]["output_transform"] = UnscaleTransform(
             model_v1_dict["data_scaler"]["means"], model_v1_dict["data_scaler"]["stds"]
         )
+    elif args_v1.dataset_type == "spectra":
+        hyper_parameters_v2["predictor"]["spectral_activation"] = args_v1.spectra_activation
 
     return hyper_parameters_v2
 
