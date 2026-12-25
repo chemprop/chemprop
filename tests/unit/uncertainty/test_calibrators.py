@@ -123,6 +123,14 @@ def test_PlattCalibrator(
             torch.arange(1, 101, dtype=float).unsqueeze(1),
             torch.arange(1, 101, dtype=float).unsqueeze(1) / 4,
         ),
+        (
+            torch.zeros(3, 3, dtype=float),
+            torch.tensor([[0, 0, 1], [4, 0, 4], [16, 0, 9]], dtype=float),
+            torch.tensor([[5, 1, 2], [1, 2, 4], [2, 3, 6]], dtype=float),
+            torch.ones(3, 3, dtype=bool),
+            torch.tensor([[0, 0, 0], [1, 1, 1], [4, 4, 4]], dtype=float),
+            torch.tensor([[0, 0, 0], [0.25, 1, 4], [1, 4, 16]], dtype=float),
+        ),
     ],
 )
 def test_ZScalingCalibrator(cal_preds, cal_uncs, cal_targets, cal_mask, test_uncs, cal_test_uncs):
